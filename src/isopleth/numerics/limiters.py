@@ -1,8 +1,8 @@
 """Differentiable conservative depth limiter and diagnostics for shallow-water dynamics.
 
-Strictly preserves total mass while guaranteeing local non-negativity (h >= h_min).
+Preserves total mass when feasible while enforcing the local depth floor (h >= h_min).
 Blind per-cell clipping introduces unphysical artificial mass; this module redistributes
-deficits to adjacent surplus cells to enforce exact discrete mass conservation.
+deficits first to adjacent cells, then to surplus cells in the same grid.
 """
 
 from __future__ import annotations
@@ -108,27 +108,21 @@ class ConservativeDepthLimiter:
             flat_h = flat_h + transfer - subtracted_from_neighbors
             h_curr = flat_h.view(*shape_prefix, ny, nx)
 
-        # If localized iterations leave residual minor deficits, perform global zero-sum correction
-        final_def = torch.clamp(self.h_min - h_curr, min=0.0)
-        tot_final_def = torch.sum(final_def, dim=(-2, -1), keepdim=True)
-        
-        # Lift remaining negative cells to h_min
-        h_curr = torch.maximum(h_curr, torch.full_like(h_curr, self.h_min))
-        
-        # Deduct total lifted deficit proportionally from cells with generous surplus
-        surplus_pool = torch.clamp(h_curr - 2.0 * self.h_min, min=0.0)
-        tot_surplus = torch.sum(surplus_pool, dim=(-2, -1), keepdim=True)
-        
-        is_safe = bool(torch.all(tot_surplus > tot_final_def).item())
-        unrecoverable = 0.0
-        
-        if is_safe:
-            deduction = (surplus_pool / torch.clamp(tot_surplus, min=1e-12)) * tot_final_def
-            h_curr = h_curr - deduction
-        else:
-            unrecoverable = float(torch.sum(torch.clamp(tot_final_def - tot_surplus, min=0.0)).item())
+        # Repair each grid independently. A grid with too little mass still
+        # contributes all its available surplus before we report the shortfall.
+        floor = torch.full_like(h_curr, self.h_min)
+        delta = h_curr - floor
+        tot_final_def = (-delta).clamp_min(0).sum(dim=(-2, -1), keepdim=True)
+        surplus = delta.clamp_min(0)
+        tot_surplus = surplus.sum(dim=(-2, -1), keepdim=True)
+        denominator = torch.where(tot_surplus > 0, tot_surplus, torch.ones_like(tot_surplus))
+        fraction = torch.minimum(tot_final_def, tot_surplus) / denominator
+        h_curr = torch.maximum(torch.maximum(h_curr, floor) - surplus * fraction, floor)
 
-        # Exact global mass conservation audit
+        shortfall = (tot_final_def - tot_surplus).clamp_min(0)
+        unrecoverable = float(shortfall.sum().item())
+        is_safe = bool(torch.all(shortfall == 0).item())
+
         new_mass = torch.sum(h_curr, dim=(-2, -1), keepdim=True)
         mass_error = float(torch.max(torch.abs(new_mass - orig_mass)).item())
 
