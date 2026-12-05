@@ -31,6 +31,7 @@ class ConformalTrajectoryCalibrator:
         self.target_coverage = target_coverage
         self.eps = eps
         self.conformal_quantile: Optional[float] = None
+        self._n_calibration_samples = 0
 
     def fit_calibration_scores(
         self,
@@ -43,6 +44,9 @@ class ConformalTrajectoryCalibrator:
         """
         if len(ensemble_predictions) != len(ground_truth_trajectories):
             raise ValueError("Mismatched predictions and ground truth count")
+
+        if not ensemble_predictions:
+            raise ValueError("At least one calibration pair is required")
 
         scores: List[float] = []
         for pred, truth in zip(ensemble_predictions, ground_truth_trajectories):
@@ -61,6 +65,7 @@ class ConformalTrajectoryCalibrator:
         index = int(math.ceil((N + 1) * (1.0 - alpha))) - 1
         index = min(max(0, index), N - 1)
         self.conformal_quantile = float(scores_arr[index])
+        self._n_calibration_samples = N
         return self.conformal_quantile
 
     def predict_intervals(
@@ -88,11 +93,16 @@ class ConformalTrajectoryCalibrator:
         if self.conformal_quantile is None:
             raise RuntimeError("Calibrator has not been fitted")
 
+        n_eval = len(test_predictions)
+        if n_eval != len(test_ground_truth):
+            raise ValueError("Mismatched test predictions and ground truth count")
+        if n_eval == 0:
+            raise ValueError("At least one test pair is required")
+
         covered_count = 0
         total_width = 0.0
-        n_eval = len(test_predictions)
 
-        for pred, truth in zip(test_predictions, test_ground_truth):
+        for pred, truth in zip(test_predictions, test_ground_truth, strict=True):
             lower, upper = self.predict_intervals(pred)
             # Trajectory is covered if lower <= truth <= upper everywhere
             is_covered = bool(torch.all((truth >= lower - 1e-6) & (truth <= upper + 1e-6)).item())
@@ -101,15 +111,15 @@ class ConformalTrajectoryCalibrator:
             width = float(torch.mean(upper - lower).item())
             total_width += width
 
-        emp_cov = covered_count / max(1, n_eval)
-        avg_w = total_width / max(1, n_eval)
+        emp_cov = covered_count / n_eval
+        avg_w = total_width / n_eval
 
         return CalibrationReport(
             target_coverage=self.target_coverage,
             observed_coverage=emp_cov,
             conformal_quantile_q=self.conformal_quantile,
             average_band_width=avg_w,
-            n_calibration_samples=len(test_predictions),
+            n_calibration_samples=self._n_calibration_samples,
             n_test_samples=n_eval,
             is_valid_exchangeable=True,
         )
