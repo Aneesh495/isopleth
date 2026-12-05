@@ -43,3 +43,47 @@ def test_conformal_calibrator_fitting_and_intervals():
     assert report.observed_coverage >= 0.0
     assert report.observed_coverage <= 1.0
     assert report.average_band_width > 0.0
+
+
+@pytest.fixture
+def prediction_and_truth():
+    from isopleth.uncertainty.ensembles import EnsemblePrediction
+
+    mean = torch.zeros(2, 3)
+    pred = EnsemblePrediction(mean, torch.ones_like(mean), [mean, mean], torch.arange(2), True)
+    return pred, torch.ones_like(mean)
+
+
+def test_report_distinguishes_calibration_and_test_counts(prediction_and_truth):
+    pred, truth = prediction_and_truth
+    calibrator = ConformalTrajectoryCalibrator()
+    calibrator.fit_calibration_scores([pred] * 10, [truth] * 10)
+
+    report = calibrator.evaluate_test_coverage([pred] * 3, [truth] * 3)
+
+    assert report.n_calibration_samples == 10
+    assert report.n_test_samples == 3
+    assert report.observed_coverage == 1.0
+
+
+@pytest.mark.parametrize(("n_predictions", "n_truths"), [(2, 1), (1, 2), (0, 0)])
+def test_coverage_rejects_unpaired_or_empty_test_sets(prediction_and_truth, n_predictions, n_truths):
+    pred, truth = prediction_and_truth
+    calibrator = ConformalTrajectoryCalibrator()
+    calibrator.fit_calibration_scores([pred] * 10, [truth] * 10)
+
+    with pytest.raises(ValueError, match="test"):
+        calibrator.evaluate_test_coverage([pred] * n_predictions, [truth] * n_truths)
+
+
+def test_empty_refit_preserves_existing_calibration(prediction_and_truth):
+    pred, truth = prediction_and_truth
+    calibrator = ConformalTrajectoryCalibrator()
+    q = calibrator.fit_calibration_scores([pred] * 10, [truth] * 10)
+
+    with pytest.raises(ValueError, match="calibration"):
+        calibrator.fit_calibration_scores([], [])
+
+    report = calibrator.evaluate_test_coverage([pred], [truth])
+    assert report.conformal_quantile_q == q
+    assert report.n_calibration_samples == 10
