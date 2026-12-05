@@ -12,7 +12,7 @@ def test_conservative_depth_limiter_mass_preservation():
     h[0, 5, 5] = -0.02  # Negative dip!
     h[0, 8, 8] = -0.01  # Another negative dip!
 
-    orig_mass = torch.sum(h)
+    orig_mass = torch.sum(h, dtype=torch.float64)
     h_lim, _, _, diag = limiter(h)
 
     assert diag.activations_count == 2
@@ -20,8 +20,8 @@ def test_conservative_depth_limiter_mass_preservation():
     # Guaranteed non-negativity: h >= h_min everywhere
     assert torch.all(h_lim >= 1e-4)
 
-    # Strict conservation of total mass
-    final_mass = torch.sum(h_lim)
+    # Accumulate in float64 so this checks the stored depths, not float32 reduction rounding.
+    final_mass = torch.sum(h_lim, dtype=torch.float64)
     assert torch.abs(final_mass - orig_mass) < 1e-6
 
 def test_limiter_velocity_desaturation():
@@ -35,3 +35,30 @@ def test_limiter_velocity_desaturation():
     # Momentum in near-dry cell should be desaturated towards zero
     assert hu_lim[0, 2, 2] < 0.1
     assert hv_lim[0, 2, 2] < 0.1
+
+
+def test_infeasible_grid_does_not_prevent_conservation_in_other_grids():
+    limiter = ConservativeDepthLimiter(h_min=0.125, max_iter=0)
+    h = torch.tensor([
+        [[0.0, 0.5], [0.25, 0.25]],
+        [[0.0, 0.0], [0.0, 0.25]],
+        [[0.0, 0.25], [0.125, 0.125]],
+    ], dtype=torch.float64)
+
+    limited, _, _, diag = limiter(h)
+
+    assert torch.all(limited >= 0.125)
+    torch.testing.assert_close(limited.sum((-2, -1)), torch.tensor([1.0, 0.5, 0.5], dtype=h.dtype))
+    assert diag.is_safe is False
+    assert diag.unrecoverable_deficit == pytest.approx(0.25)
+
+
+def test_exactly_enough_surplus_is_reported_as_safe():
+    limiter = ConservativeDepthLimiter(h_min=0.125, max_iter=0)
+    h = torch.tensor([[0.0, 0.25], [0.125, 0.125]], dtype=torch.float64)
+
+    limited, _, _, diag = limiter(h)
+
+    torch.testing.assert_close(limited, torch.full_like(h, 0.125))
+    assert diag.is_safe is True
+    assert diag.unrecoverable_deficit == 0.0
