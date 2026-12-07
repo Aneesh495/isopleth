@@ -64,7 +64,7 @@ acceptance:
 	$(PYTHON) scripts/run_acceptance.py $(if $(RUN_ID),--run-id $(RUN_ID),)
 
 verify:
-	$(PYTHON) scripts/verify_evidence.py $(if $(EVIDENCE),--evidence $(EVIDENCE),)
+	$(PYTHON) scripts/verify_evidence.py $(if $(EVIDENCE),-- "$(EVIDENCE)",)
 
 release:
 	$(PYTHON) scripts/package_release.py
