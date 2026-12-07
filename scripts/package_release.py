@@ -91,10 +91,10 @@ def main() -> int:
         "src",
         "scripts",
         "docs",
-        "artifacts/evidence_bundle.json",
     ]
 
-    manifest: dict[str, str] = {}
+    bundle_member = "artifacts/evidence_bundle.json"
+    manifest: dict[str, str] = {bundle_member: hash_file(bundle_path)}
     for item in include_paths:
         p = project_root / item
         if p.is_file():
@@ -129,7 +129,7 @@ def main() -> int:
 
     with tarfile.open(archive_path, "w:gz") as tar:
         for rel_file in manifest.keys():
-            abs_file = project_root / rel_file
+            abs_file = bundle_path if rel_file == bundle_member else project_root / rel_file
             tar.add(abs_file, arcname=f"isopleth-v{args.version}/{rel_file}")
         tar.add(manifest_path, arcname=f"isopleth-v{args.version}/release_manifest.json")
 
