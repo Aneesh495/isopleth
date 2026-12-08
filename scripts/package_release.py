@@ -11,10 +11,11 @@ Packages verified release artifacts into distribution tarball with SHA-256 manif
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
-import shutil
 import sys
 import tarfile
 import time
@@ -61,6 +62,17 @@ def main() -> int:
         help="Destination directory for distribution archives.",
     )
     args = parser.parse_args()
+    epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch_text is not None:
+        try:
+            epoch = int(epoch_text)
+            if not 0 <= epoch <= 0xFFFFFFFF:
+                raise ValueError
+        except ValueError:
+            parser.error("SOURCE_DATE_EPOCH must be an integer from 0 to 4294967295")
+    else:
+        epoch = None
+
 
     project_root = Path(__file__).resolve().parent.parent
     bundle_path = project_root / args.bundle
@@ -101,7 +113,7 @@ def main() -> int:
             rel_name = p.relative_to(project_root).as_posix()
             manifest[rel_name] = hash_file(p)
         elif p.is_dir():
-            for sub in p.rglob("*"):
+            for sub in sorted(p.rglob("*")):
                 if sub.is_file() and "__pycache__" not in sub.parts and not sub.name.endswith(".pyc"):
                     rel_name = sub.relative_to(project_root).as_posix()
                     manifest[rel_name] = hash_file(sub)
@@ -114,7 +126,7 @@ def main() -> int:
         "project": "isopleth",
         "version": args.version,
         "evidence_bundle_sha256": rep.bundle_hash,
-        "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch)),
         "files_count": len(manifest),
         "files_checksums": manifest,
     }
@@ -127,11 +139,23 @@ def main() -> int:
     archive_path = dist_dir / archive_name
     print(f"\n3. Creating release tarball: {archive_name}...")
 
-    with tarfile.open(archive_path, "w:gz") as tar:
-        for rel_file in manifest.keys():
-            abs_file = bundle_path if rel_file == bundle_member else project_root / rel_file
-            tar.add(abs_file, arcname=f"isopleth-v{args.version}/{rel_file}")
-        tar.add(manifest_path, arcname=f"isopleth-v{args.version}/release_manifest.json")
+    def normalize(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo:
+        if epoch is not None:
+            tarinfo.mtime = epoch
+            tarinfo.uid = tarinfo.gid = 0
+            tarinfo.uname = tarinfo.gname = ""
+            if tarinfo.isfile():
+                tarinfo.mode = 0o755 if tarinfo.mode & 0o111 else 0o644
+        return tarinfo
+
+    prefix = f"isopleth-v{args.version}"
+    with archive_path.open("wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w") as tar:
+                for rel_file in manifest:
+                    abs_file = bundle_path if rel_file == bundle_member else project_root / rel_file
+                    tar.add(abs_file, arcname=f"{prefix}/{rel_file}", filter=normalize)
+                tar.add(manifest_path, arcname=f"{prefix}/release_manifest.json", filter=normalize)
 
     archive_hash = hash_file(archive_path)
     print(f"  Archive created: {archive_path.resolve()}")
