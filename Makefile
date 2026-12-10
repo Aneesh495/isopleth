@@ -54,7 +54,6 @@ bench:
 	$(PYTHON) -m isopleth.cli bench
 
 docs:
-	$(PYTHON) scripts/render_diagrams.py
 	$(PYTHON) scripts/check_docs.py
 
 demo:
