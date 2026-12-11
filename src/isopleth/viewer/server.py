@@ -136,7 +136,7 @@ WORKBENCH_HTML = """<!DOCTYPE html>
   <div class="grid">
     <div class="card">
       <div class="card-title">
-        <span>Spatiotemporal Waveform Playback</span>
+        <span id="playback-title">Spatiotemporal Waveform Playback</span>
         <span style="font-size: 12px; color: var(--text-muted);" id="time-display">t = 0.000s (Step 0)</span>
       </div>
       <canvas id="waveform-canvas"></canvas>
@@ -195,6 +195,8 @@ WORKBENCH_HTML = """<!DOCTYPE html>
     let currentStep = 0;
     let isPlaying = false;
     let playInterval = null;
+    let fieldChannel = null;
+    let fieldRange = null;
 
     async function loadData() {
       try {
@@ -216,6 +218,12 @@ WORKBENCH_HTML = """<!DOCTYPE html>
       const slider = document.getElementById('time-slider');
       slider.max = (payload.snapshots_1d ? payload.snapshots_1d.length - 1 : (payload.snapshots_2d ? payload.snapshots_2d.length - 1 : 0));
       slider.value = 0;
+      const fields = payload.snapshots_2d ?? [];
+      fieldChannel = fields[0]?.channel_names?.[0] ?? null;
+      fieldRange = fieldChannel === null ? null : findFieldRange(fields, fieldChannel);
+      if (fieldChannel !== null) {
+        document.getElementById('playback-title').innerText = `2D Field Playback: ${fieldChannel}`;
+      }
 
       slider.addEventListener('input', (e) => {
         currentStep = parseInt(e.target.value);
@@ -250,9 +258,43 @@ WORKBENCH_HTML = """<!DOCTYPE html>
       }
     }
 
+    function findFieldRange(snapshots, channel) {
+      let min = Infinity, max = -Infinity;
+      for (const snap of snapshots) {
+        for (const row of snap.predicted_channels[channel] ?? []) {
+          for (const value of row) {
+            if (!Number.isFinite(value)) continue;
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+          }
+        }
+      }
+      return min === Infinity ? null : [min, max];
+    }
+
+    function renderField(ctx, width, height, rows) {
+      if (!fieldRange || !rows?.[0]?.length) return;
+      const [min, max] = fieldRange;
+      const cols = rows[0].length;
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < cols; x++) {
+          const value = rows[y][x];
+          if (!Number.isFinite(value)) continue;
+          const level = max === min ? 0.5 : (value - min) / (max - min);
+          ctx.fillStyle = `hsl(${240 * (1 - level)}, 75%, 50%)`;
+          const left = Math.floor(x * width / cols);
+          const top = Math.floor(y * height / rows.length);
+          ctx.fillRect(left, top, Math.floor((x + 1) * width / cols) - left,
+                       Math.floor((y + 1) * height / rows.length) - top);
+        }
+      }
+    }
+
     function renderCurrentStep() {
-      if (!payload || !payload.snapshots_1d) return;
-      const snap = payload.snapshots_1d[currentStep];
+      if (!payload) return;
+      const waveform = payload.snapshots_1d?.[currentStep];
+      const field = payload.snapshots_2d?.[currentStep];
+      const snap = waveform ?? field;
       if (!snap) return;
 
       document.getElementById('time-display').innerText = `t = ${snap.time.toFixed(3)}s (Step ${snap.step_index})`;
@@ -263,6 +305,11 @@ WORKBENCH_HTML = """<!DOCTYPE html>
       const h = canvas.height = canvas.clientHeight;
 
       ctx.clearRect(0, 0, w, h);
+
+      if (!waveform) {
+        renderField(ctx, w, h, field.predicted_channels[fieldChannel]);
+        return;
+      }
 
       // Draw zero axis
       ctx.strokeStyle = '#263345';

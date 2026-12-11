@@ -1,0 +1,29 @@
+name: Viewer regression
+
+on:
+  pull_request:
+    paths:
+      - 'src/isopleth/viewer/**'
+      - 'tests/test_viewer_playback.py'
+      - '.github/workflows/viewer.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/isopleth/viewer/**'
+      - 'tests/test_viewer_playback.py'
+      - '.github/workflows/viewer.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  playback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run playback regression
+        run: |
+          node --version
+          python3 -m unittest discover -s tests -p test_viewer_playback.py
