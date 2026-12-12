@@ -220,7 +220,7 @@ def rollout(model: str, steps: int, n_cells: int) -> None:
     elif model == "fno":
         net = FNO1D(in_channels=1, out_channels=1, hidden_channels=16, modes=4)
     else:
-        net = UNet1D(in_channels=1, out_channels=1, hidden_channels=16)
+        net = UNet1D(in_channels=1, out_channels=1, base_channels=16)
 
     net.eval()
     u0 = torch.sin(2.0 * math.pi * torch.linspace(0.0, 1.0, n_cells))
