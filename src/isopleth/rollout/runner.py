@@ -94,6 +94,11 @@ class AutoregressiveRolloutRunner:
                     next_state, _ = self.model(curr, dx=dx, dt=dt, cond=cond, source_terms=s_term, boundary=boundary)
                 else:
                     next_state = self.model(curr, cond=cond)
+                    # Single-channel models such as FNO1D and UNet1D squeeze the
+                    # channel axis away; restore [B, 1, nx] so the trajectory,
+                    # conservation audit, and the next step see one layout.
+                    if next_state.ndim == 2 and C == 1:
+                        next_state = next_state.unsqueeze(1)
 
                 # Conservation audit
                 curr_integral = compute_spatial_integral(next_state, (dx,))
