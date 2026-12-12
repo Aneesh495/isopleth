@@ -269,6 +269,12 @@ def rollout(model: str, steps: int, n_cells: int) -> None:
 @click.option("--steps", type=int, default=10, help="Evaluation rollout steps.")
 def cross_res(source_res: int, target_res: int, steps: int) -> None:
     """Evaluate zero-shot cross-resolution spatial transfer."""
+    if source_res < 1:
+        raise click.BadParameter("must be a positive source resolution", param_hint="'--source-res'")
+    if target_res < 1:
+        raise click.BadParameter("must be a positive target resolution", param_hint="'--target-res'")
+    if steps < 1:
+        raise click.BadParameter("must be a positive number of steps", param_hint="'--steps'")
     console.print(f"[bold cyan]Evaluating cross-resolution transfer ({source_res} -> {target_res} cells)...[/bold cyan]")
     net = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=16, modes=4, num_layers=1)
     evaluator = CrossResolutionEvaluator(device="cpu")
