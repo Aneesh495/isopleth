@@ -440,6 +440,8 @@ def verify() -> None:
 @click.option("--port", type=int, default=8050, help="Server port.")
 def viewer(host: str, port: int) -> None:
     """Launch zero-dependency interactive HTML5/SVG scientific workbench."""
+    if not 0 <= port <= 65535:
+        raise click.BadParameter("must be a port between 0 and 65535", param_hint="'--port'")
     console.print(f"[bold cyan]Starting Isopleth Scientific Viewer at http://{host}:{port}...[/bold cyan]")
     srv = ScientificViewerServer(host=host, port=port)
     srv.start(blocking=True)
