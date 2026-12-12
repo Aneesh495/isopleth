@@ -267,7 +267,7 @@ class TrajectoryGenerator:
                 traj = np.transpose(vals, (0, 3, 1, 2)).astype(np.float32)
 
                 dset_states[idx] = traj
-                dset_params[idx] = [reg_params.feed_rate, reg_params.kill_rate]
+                dset_params[idx] = [reg_params.feed_rate_f, reg_params.kill_rate_k]
 
             h5f.attrs["regime"] = "gray_scott_2d"
             h5f.attrs["dt"] = dt
