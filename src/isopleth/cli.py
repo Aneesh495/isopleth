@@ -292,7 +292,13 @@ def inverse(fraction: float, steps: int, lr: float, n_cells: int) -> None:
     console.print(f"[bold green]Reconstruction Complete:[/bold green]")
     console.print(f"Iterations Run: {result.iterations_run}")
     console.print(f"Loss History: initial={result.loss_history[0]:.6e}, final={result.loss_history[-1]:.6e}")
-    console.print(f"Relative Error: {result.relative_error:.6e}")
+    # InverseReconstructionResult does not carry an error against the truth;
+    # measure the reconstructed initial state against the state that generated
+    # the observations.
+    truth = u0_true.reshape(-1)
+    recon = result.reconstructed_initial_state.reshape(-1)
+    relative_error = float((torch.linalg.vector_norm(recon - truth) / (torch.linalg.vector_norm(truth) + 1e-12)).item())
+    console.print(f"Relative Error: {relative_error:.6e}")
 
 
 @main.command(name="gradient-check")
