@@ -350,6 +350,10 @@ def inverse(fraction: float, steps: int, lr: float, n_cells: int) -> None:
 @click.option("--n-cells", type=int, default=16, help="Grid size for check.")
 def gradient_check(epsilon: float, n_cells: int) -> None:
     """Run double-precision central finite-difference gradient checks."""
+    if not math.isfinite(epsilon) or epsilon <= 0.0:
+        raise click.BadParameter("must be a positive finite perturbation", param_hint="'--epsilon'")
+    if n_cells < 1:
+        raise click.BadParameter("must be a positive grid size", param_hint="'--n-cells'")
     console.print(f"[bold cyan]Running Float64 central finite-difference check (eps={epsilon:.1e})...[/bold cyan]")
     net = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=8, modes=4)
     u = torch.randn(1, 1, n_cells, dtype=torch.float32, requires_grad=True)
