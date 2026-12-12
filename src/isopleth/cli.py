@@ -173,6 +173,14 @@ def train(
     output_dir: str,
 ) -> None:
     """Train neural operator with conservation-aware losses."""
+    if epochs < 1:
+        raise click.BadParameter("must be a positive number of epochs", param_hint="'--epochs'")
+    if batch_size < 1:
+        raise click.BadParameter("must be a positive batch size", param_hint="'--batch-size'")
+    if n_cells < 1:
+        raise click.BadParameter("must be a positive grid size", param_hint="'--n-cells'")
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise click.BadParameter("must be a positive finite learning rate", param_hint="'--lr'")
     console.print(f"[bold cyan]Initializing {model.upper()} training...[/bold cyan]")
     device = torch.device("cpu")
 
