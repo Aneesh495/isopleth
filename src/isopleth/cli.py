@@ -377,6 +377,8 @@ def gradient_check(epsilon: float, n_cells: int) -> None:
 @click.option("--n-cells", type=int, default=32, help="Grid size.")
 def benchmark(n_cells: int) -> None:
     """Run throughput, latency, FLOPs, and matched numerical solver benchmarks."""
+    if n_cells < 2:
+        raise click.BadParameter("must be a grid size of at least 2", param_hint="'--n-cells'")
     console.print(f"[bold cyan]Profiling neural operators and matched numerical solvers...[/bold cyan]")
     bench = NeuralOperatorBenchmarkSuite(device=torch.device("cpu"))
     model = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=16, modes=4)
