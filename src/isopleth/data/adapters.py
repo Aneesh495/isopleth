@@ -187,8 +187,16 @@ class TheWellGrayScottAdapter:
         # Perturbation box
         cx, cy = nx // 2, ny // 2
         r = max(4, nx // 8)
-        u[cy - r : cy + r, cx - r : cx + r] = 0.50 + 0.02 * rng.standard_normal((2 * r, 2 * r))
-        v[cy - r : cy + r, cx - r : cx + r] = 0.25 + 0.02 * rng.standard_normal((2 * r, 2 * r))
+        # Keep the perturbation box inside the grid. On grids smaller than 2 * r
+        # the unclipped slice was wider than the array and raised a broadcast error.
+        y0, y1 = max(0, cy - r), min(ny, cy + r)
+        x0, x1 = max(0, cx - r), min(nx, cx + r)
+        if y1 <= y0:
+            y0, y1 = 0, ny
+        if x1 <= x0:
+            x0, x1 = 0, nx
+        u[y0:y1, x0:x1] = 0.50 + 0.02 * rng.standard_normal((y1 - y0, x1 - x0))
+        v[y0:y1, x0:x1] = 0.25 + 0.02 * rng.standard_normal((y1 - y0, x1 - x0))
 
         # Wavenumbers for periodic 2D domain [0, 1] x [0, 1]
         kx = 2.0 * np.pi * np.fft.fftfreq(nx, d=1.0 / nx)
