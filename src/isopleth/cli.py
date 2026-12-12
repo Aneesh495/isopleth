@@ -224,6 +224,10 @@ def train(
 @click.option("--n-cells", type=int, default=64, help="Grid size.")
 def rollout(model: str, steps: int, n_cells: int) -> None:
     """Execute long-horizon autoregressive rollout and report conservation drift."""
+    if steps < 1:
+        raise click.BadParameter("must be a positive number of steps", param_hint="'--steps'")
+    if n_cells < 1:
+        raise click.BadParameter("must be a positive grid size", param_hint="'--n-cells'")
     console.print(f"[bold cyan]Running {steps}-step rollout with {model.upper()}...[/bold cyan]")
     if model == "mffno":
         net = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=16, modes=4, num_layers=1)
