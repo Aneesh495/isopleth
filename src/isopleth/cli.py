@@ -288,6 +288,14 @@ def cross_res(source_res: int, target_res: int, steps: int) -> None:
 @click.option("--n-cells", type=int, default=32, help="Grid size.")
 def inverse(fraction: float, steps: int, lr: float, n_cells: int) -> None:
     """Solve sparse-observation inverse problem with differentiable reconstruction."""
+    if not math.isfinite(fraction) or fraction <= 0.0 or fraction > 1.0:
+        raise click.BadParameter("must be a sensor fraction in (0, 1]", param_hint="'--fraction'")
+    if steps < 1:
+        raise click.BadParameter("must be a positive number of optimization steps", param_hint="'--steps'")
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise click.BadParameter("must be a positive finite learning rate", param_hint="'--lr'")
+    if n_cells < 2:
+        raise click.BadParameter("must be a grid size of at least 2", param_hint="'--n-cells'")
     console.print(f"[bold cyan]Solving inverse reconstruction from {fraction:.0%} sparse sensors...[/bold cyan]")
     net = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=16, modes=8)
     net.eval()
