@@ -170,11 +170,11 @@ def train(
 
     # Instantiate model
     if model == "mffno":
-        net = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=32, num_modes=12)
+        net = MultiscaleFaceFluxOperator1D(in_channels=1, out_channels=1, hidden_channels=32, modes=12)
     elif model == "fno":
         net = FNO1D(in_channels=1, out_channels=1, hidden_channels=32, modes=12)
     elif model == "unet":
-        net = UNet1D(in_channels=1, out_channels=1, hidden_channels=32)
+        net = UNet1D(in_channels=1, out_channels=1, base_channels=32)
     elif model == "deeponet":
         net = ConservativeFluxDeepONet1D(in_channels=1, out_channels=1, num_cells=n_cells, latent_dim=32)
     elif model == "wno":
@@ -195,8 +195,18 @@ def train(
     for epoch in range(1, epochs + 1):
         net.train()
         optimizer.zero_grad()
-        out = net(x_train)
+        if isinstance(net, MultiscaleFaceFluxOperator1D):
+            # The flux operator advances a state by one step and needs the grid
+            # spacing and time step; calling it bare raises a TypeError.
+            out = net(x_train, dx=1.0 / n_cells, dt=0.01)
+        else:
+            out = net(x_train)
         pred = out[0] if isinstance(out, tuple) else out
+        if pred.ndim == 2:
+            # FNO1D and UNet1D squeeze the single output channel; restore it so
+            # the MSE loss compares [B, 1, nx] with [B, 1, nx] instead of
+            # broadcasting [B, nx] against the target.
+            pred = pred.unsqueeze(1)
         loss = loss_fn(pred, y_train)
         loss.backward()
         optimizer.step()
