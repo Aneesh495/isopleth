@@ -49,10 +49,19 @@ class CrossResolutionEvaluator:
     ) -> CrossResolutionReport:
         """Evaluate 1D Burgers operator transfer from 64 to 128 grid."""
         runner = AutoregressiveRolloutRunner(model=model, device=self.device)
+        ref_solver = Burgers1DSolver(BurgersSolverConfig(viscosity=viscosity, cfl=0.4))
 
         dx_fine = 1.0 / fine_nx
         xf = torch.linspace(0.5 * dx_fine, 1.0 - 0.5 * dx_fine, fine_nx, dtype=torch.float32)
         u_init_fine = continuous_ic_fn(xf)
+
+        # The reference solver rejects a step above its CFL limit, which depends
+        # on the fine grid spacing. The default dt=0.005 is stable at 64 cells
+        # but not at the default 128-cell target, so shrink the step (for both
+        # the learned rollout and the reference) to the largest stable value.
+        _, max_stable_dt = ref_solver.check_cfl_stability(u_init_fine, dx_fine, dt)
+        if dt > max_stable_dt:
+            dt = max_stable_dt
 
         # 1. Learned operator rollout directly on fine 128 grid with physical dx_fine
         rollout = runner.rollout_1d(
@@ -63,8 +72,6 @@ class CrossResolutionEvaluator:
             boundary=BoundaryCondition.PERIODIC,
         )
 
-        # 2. Independent fine numerical reference solver on 128 grid
-        ref_solver = Burgers1DSolver(BurgersSolverConfig(viscosity=viscosity, cfl=0.4))
         u_ref = u_init_fine.clone()
         for _ in range(steps):
             u_ref = ref_solver.step(u_ref, dx=dx_fine, dt=dt, boundary=BoundaryCondition.PERIODIC)
