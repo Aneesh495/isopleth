@@ -118,6 +118,14 @@ def generate_data(
     partition: str,
 ) -> None:
     """Generate simulation trajectories and persist HDF5 datasets."""
+    if trajectories < 1:
+        raise click.BadParameter("must be a positive number of trajectories", param_hint="'--trajectories'")
+    if steps < 1:
+        raise click.BadParameter("must be a positive number of timesteps", param_hint="'--steps'")
+    if resolution < 1:
+        raise click.BadParameter("must be a positive spatial resolution", param_hint="'--resolution'")
+    if not math.isfinite(dt) or dt <= 0.0:
+        raise click.BadParameter("must be a positive finite timestep", param_hint="'--dt'")
     console.print(f"[bold cyan]Generating {regime} trajectories...[/bold cyan]")
     res_tuple = (resolution, resolution) if "2d" in regime else (resolution,)
 
