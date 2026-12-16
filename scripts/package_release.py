@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import sys
 import tarfile
+import tempfile
 import time
 
 project_root = Path(__file__).resolve().parent.parent
@@ -130,10 +131,6 @@ def main() -> int:
         "files_count": len(manifest),
         "files_checksums": manifest,
     }
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(release_info, f, indent=2)
-    print(f"  Wrote release manifest to: {manifest_path.resolve()}")
-
     # 4. Create release tarball
     archive_name = f"isopleth-v{args.version}.tar.gz"
     archive_path = dist_dir / archive_name
@@ -149,15 +146,24 @@ def main() -> int:
         return tarinfo
 
     prefix = f"isopleth-v{args.version}"
-    with archive_path.open("wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w") as tar:
-                for rel_file in manifest:
-                    abs_file = bundle_path if rel_file == bundle_member else project_root / rel_file
-                    tar.add(abs_file, arcname=f"{prefix}/{rel_file}", filter=normalize)
-                tar.add(manifest_path, arcname=f"{prefix}/release_manifest.json", filter=normalize)
-
-    archive_hash = hash_file(archive_path)
+    # Stage both outputs on the destination filesystem. A failed packaging
+    # step must not truncate an existing release of the same version.
+    with tempfile.TemporaryDirectory(prefix=".package-", dir=dist_dir) as directory:
+        staged_manifest = Path(directory) / manifest_path.name
+        staged_archive = Path(directory) / archive_path.name
+        with staged_manifest.open("w", encoding="utf-8") as f:
+            json.dump(release_info, f, indent=2)
+        with staged_archive.open("wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w") as tar:
+                    for rel_file in manifest:
+                        abs_file = bundle_path if rel_file == bundle_member else project_root / rel_file
+                        tar.add(abs_file, arcname=f"{prefix}/{rel_file}", filter=normalize)
+                    tar.add(staged_manifest, arcname=f"{prefix}/release_manifest.json", filter=normalize)
+        archive_hash = hash_file(staged_archive)
+        staged_archive.replace(archive_path)
+        staged_manifest.replace(manifest_path)
+    print(f"  Wrote release manifest to: {manifest_path.resolve()}")
     print(f"  Archive created: {archive_path.resolve()}")
     print(f"  Archive size:    {archive_path.stat().st_size / 1024:.1f} KB")
     print(f"  Archive SHA-256: {archive_hash}")
