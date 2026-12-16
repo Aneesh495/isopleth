@@ -64,3 +64,37 @@ def test_permutation_significance_tester() -> None:
     mean_diff, p_val = tester.test_paired_difference(err_a, err_b)
     assert mean_diff < 0.0
     assert p_val < 0.01
+
+
+@pytest.mark.parametrize(
+    ("raw", "adjusted", "significant"),
+    [
+        ([0.020, 0.030, 0.040], [0.060, 0.060, 0.060], [False, False, False]),
+        ([0.001, 0.029, 0.031], [0.003, 0.058, 0.058], [True, False, False]),
+        ([0.010, 0.021, 0.043], [0.030, 0.042, 0.043], [True, True, True]),
+    ],
+)
+def test_holm_adjustments_respect_the_first_failed_step(
+    monkeypatch, raw, adjusted, significant
+) -> None:
+    from types import SimpleNamespace
+
+    from isopleth.evaluation import statistical_testing
+
+    # Control the pairwise p-values to test the correction, not SciPy's Wilcoxon test.
+    baseline_order = iter([raw[2], raw[0], raw[1]])
+    monkeypatch.setattr(
+        statistical_testing.stats, "wilcoxon",
+        lambda *args, **kwargs: SimpleNamespace(pvalue=next(baseline_order)),
+    )
+    errors = np.asarray([[1, 3, 2], [2, 3, 1], [3, 1, 2]])
+    report = MultiModelStatisticalRanker.rank_models(errors, ["a", "b", "c"])
+    ascending = [("a", "c"), ("b", "c"), ("a", "b")]
+    assert [report.pairwise_p_values[pair] for pair in ascending] == pytest.approx(adjusted)
+    assert [report.pairwise_significant[pair] for pair in ascending] == significant
+
+
+def test_ranker_refuses_missing_scores_in_paired_data() -> None:
+    scores = np.array([[1, 2, 3], [2, np.nan, 1], [3, 1, 2]])
+    with pytest.raises(ValueError, match="finite"):
+        MultiModelStatisticalRanker.rank_models(scores, ["a", "b", "c"])

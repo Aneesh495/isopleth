@@ -51,6 +51,8 @@ class MultiModelStatisticalRanker:
         """
         arr = np.asarray(error_matrix, dtype=np.float64)
         n_seeds, k_models = arr.shape
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("model errors must all be finite")
 
         if len(model_names) != k_models:
             raise ValueError(f"model_names length {len(model_names)} must match columns {k_models}")
@@ -92,13 +94,14 @@ class MultiModelStatisticalRanker:
         pairwise_p_dict: Dict[Tuple[str, str], float] = {}
         pairwise_sig_dict: Dict[Tuple[str, str], bool] = {}
 
+        # Sorted Holm adjusted p-values inherit the largest correction
+        # encountered so far: later ranks cannot pass the first failed step.
+        max_adjusted = 0.0
         for rank_idx, (pair, p_raw) in enumerate(pairwise_raw_p):
-            # Adjusted alpha threshold: alpha / (m - rank_idx)
-            threshold = alpha / float(m_tests - rank_idx)
-            adjusted_p = min(1.0, p_raw * (m_tests - rank_idx))
-            is_sig = p_raw <= threshold
+            max_adjusted = max(max_adjusted, p_raw * (m_tests - rank_idx))
+            adjusted_p = min(1.0, max_adjusted)
             pairwise_p_dict[pair] = adjusted_p
-            pairwise_sig_dict[pair] = is_sig
+            pairwise_sig_dict[pair] = adjusted_p <= alpha
 
         return MultiModelRankReport(
             model_names=list(model_names),
