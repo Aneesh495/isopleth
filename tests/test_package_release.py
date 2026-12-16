@@ -8,6 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MEMBER = "artifacts/evidence_bundle.json"
@@ -31,6 +32,25 @@ class PackageReleaseTest(unittest.TestCase):
                 )
                 releases.append((dist / "isopleth-v0.1.0.tar.gz").read_bytes())
             self.assertEqual(*releases)
+
+    def test_packaging_error_keeps_existing_release_files(self):
+        from scripts import package_release
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            archive = output / "isopleth-v0.1.0.tar.gz"
+            manifest = output / "isopleth-v0.1.0-manifest.json"
+            archive.write_bytes(b"previous release archive")
+            manifest.write_bytes(b"previous release manifest")
+            args = ["package_release.py", "--dist-dir", str(output)]
+            with patch.object(sys, "argv", args), patch.object(
+                tarfile.TarFile, "add", side_effect=OSError("source disappeared")
+            ):
+                with self.assertRaisesRegex(OSError, "source disappeared"):
+                    package_release.main()
+            self.assertEqual(archive.read_bytes(), b"previous release archive")
+            self.assertEqual(manifest.read_bytes(), b"previous release manifest")
+            self.assertEqual(set(output.iterdir()), {archive, manifest})
 
     def test_selected_bundle_is_the_archived_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
