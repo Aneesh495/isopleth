@@ -98,7 +98,7 @@ window.addEventListener('load', () => setTimeout(() => {
   canvas.style.height = '83px';
   window.dispatchEvent(new Event('resize'));
   const sample = canvas.getContext('2d').getImageData(12, 12, 1, 1).data;
-  if (canvas.width === 137 && canvas.height === 83 && sample[0] > sample[2]
+  if (canvas.width === canvas.clientWidth && canvas.height === canvas.clientHeight && sample[0] > sample[2]
       && document.getElementById('time-display').textContent.includes('Step 1')) {
     document.body.dataset.resizeWitness = 'second-frame-redrawn';
   }
