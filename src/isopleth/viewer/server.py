@@ -422,6 +422,11 @@ WORKBENCH_HTML = """<!DOCTYPE html>
     }
 
     window.addEventListener('load', loadData);
+    window.addEventListener('resize', () => {
+      renderCurrentStep();
+      renderSpectralCascade();
+      renderBalanceCurve();
+    });
   </script>
 </body>
 </html>

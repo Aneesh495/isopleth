@@ -26,4 +26,6 @@ jobs:
       - name: Run playback regression
         run: |
           node --version
+          export ISOPLETH_BROWSER=$(command -v google-chrome)
+          test -n "$ISOPLETH_BROWSER"
           python3 -m unittest discover -s tests -p test_viewer_playback.py
