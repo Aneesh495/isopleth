@@ -33,6 +33,25 @@ class PackageReleaseTest(unittest.TestCase):
                 releases.append((dist / "isopleth-v0.1.0.tar.gz").read_bytes())
             self.assertEqual(*releases)
 
+    def test_output_inside_cataloged_directory_does_not_archive_previous_release(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "docs") as tmp:
+            output = Path(tmp)
+            env = dict(os.environ, SOURCE_DATE_EPOCH="1720000000")
+            cmd = [sys.executable, str(ROOT / "scripts/package_release.py"),
+                   "--dist-dir", str(output)]
+            archive = output / "isopleth-v0.1.0.tar.gz"
+            subprocess.run(cmd, cwd=ROOT, env=env, check=True, capture_output=True)
+            initial = archive.read_bytes()
+            subprocess.run(cmd, cwd=ROOT, env=env, check=True, capture_output=True)
+            with tarfile.open(archive) as tar:
+                manifest = json.load(
+                    tar.extractfile("isopleth-v0.1.0/release_manifest.json")
+                )
+            output_prefix = output.relative_to(ROOT).as_posix() + "/"
+            self.assertFalse(any(name.startswith(output_prefix)
+                                 for name in manifest["files_checksums"]))
+            self.assertEqual(archive.read_bytes(), initial)
+
     def test_packaging_error_keeps_existing_release_files(self):
         from scripts import package_release
 

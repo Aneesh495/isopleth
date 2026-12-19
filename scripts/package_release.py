@@ -77,7 +77,10 @@ def main() -> int:
 
     project_root = Path(__file__).resolve().parent.parent
     bundle_path = project_root / args.bundle
-    dist_dir = project_root / args.dist_dir
+    dist_dir = (project_root / args.dist_dir).resolve()
+    if any((project_root / root).resolve() == dist_dir
+           for root in ("src", "scripts", "docs")):
+        parser.error("--dist-dir must not be a cataloged source directory")
     dist_dir.mkdir(parents=True, exist_ok=True)
 
     print("=================================================================")
@@ -115,7 +118,10 @@ def main() -> int:
             manifest[rel_name] = hash_file(p)
         elif p.is_dir():
             for sub in sorted(p.rglob("*")):
-                if sub.is_file() and "__pycache__" not in sub.parts and not sub.name.endswith(".pyc"):
+                if (sub.is_file()
+                        and not sub.is_relative_to(dist_dir)
+                        and "__pycache__" not in sub.parts
+                        and not sub.name.endswith(".pyc")):
                     rel_name = sub.relative_to(project_root).as_posix()
                     manifest[rel_name] = hash_file(sub)
 
