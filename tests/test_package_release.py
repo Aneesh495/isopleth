@@ -29,6 +29,23 @@ class PackageReleaseTest(unittest.TestCase):
             self.assertIn("Evidence bundle verification failed", result.stdout)
             self.assertFalse(output.exists())
 
+    def test_archive_includes_declared_license(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts/package_release.py"),
+                 "--dist-dir", str(output)],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            )
+            with tarfile.open(output / "isopleth-v0.1.0.tar.gz") as archive:
+                prefix = "isopleth-v0.1.0/"
+                license_text = archive.extractfile(prefix + "LICENSE").read()
+                manifest = json.load(archive.extractfile(prefix + "release_manifest.json"))
+                self.assertIn(b"Apache License", license_text)
+                self.assertEqual(license_text, (ROOT / "LICENSE").read_bytes())
+                self.assertEqual(manifest["files_checksums"]["LICENSE"],
+                                 hashlib.sha256(license_text).hexdigest())
+
     def test_fixed_timestamp_produces_identical_archives(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
