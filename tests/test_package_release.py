@@ -15,6 +15,20 @@ MEMBER = "artifacts/evidence_bundle.json"
 
 
 class PackageReleaseTest(unittest.TestCase):
+    def test_invalid_bundle_does_not_leave_output_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "invalid.json"
+            bundle.write_text("{}")
+            output = Path(tmp) / "not-yet-created"
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/package_release.py"),
+                 "--bundle", str(bundle), "--dist-dir", str(output)],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Evidence bundle verification failed", result.stdout)
+            self.assertFalse(output.exists())
+
     def test_fixed_timestamp_produces_identical_archives(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

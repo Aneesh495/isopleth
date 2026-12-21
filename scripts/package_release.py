@@ -81,7 +81,6 @@ def main() -> int:
     if any((project_root / root).resolve() == dist_dir
            for root in ("src", "scripts", "docs")):
         parser.error("--dist-dir must not be a cataloged source directory")
-    dist_dir.mkdir(parents=True, exist_ok=True)
 
     print("=================================================================")
     print(f"Packaging Isopleth Release v{args.version}")
@@ -154,6 +153,7 @@ def main() -> int:
     prefix = f"isopleth-v{args.version}"
     # Stage both outputs on the destination filesystem. A failed packaging
     # step must not truncate an existing release of the same version.
+    dist_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".package-", dir=dist_dir) as directory:
         staged_manifest = Path(directory) / manifest_path.name
         staged_archive = Path(directory) / archive_path.name
