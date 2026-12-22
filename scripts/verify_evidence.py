@@ -112,6 +112,14 @@ class EvidenceBundleVerifier:
                 f"Semantic contradiction: all_passed is True but gates_passed is {gates_passed} (expected 12)"
             )
 
+        # The digest covers each outcome, but not the aggregate counters.
+        flags = [o.get("passed") for o in outcomes]
+        if any(type(flag) is not bool for flag in flags):
+            errors.append("Every gate outcome must have a boolean passed flag")
+        elif (gates_passed != sum(flags) or gates_failed != len(flags) - sum(flags)
+              or type(all_passed) is not bool or all_passed != all(flags)):
+            errors.append("Gate outcome flags contradict aggregate counts or all_passed")
+
         # 4. Gate-specific semantic and physical audits
         gate_map: Dict[str, Dict[str, Any]] = {
             str(o.get("gate_id", "")): o for o in outcomes if "gate_id" in o
