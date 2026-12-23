@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tarfile
@@ -63,6 +64,8 @@ def main() -> int:
         help="Destination directory for distribution archives.",
     )
     args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", args.version):
+        parser.error("--version must be a nonempty portable filename component")
     epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
     if epoch_text is not None:
         try:

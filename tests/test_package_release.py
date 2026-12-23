@@ -29,6 +29,20 @@ class PackageReleaseTest(unittest.TestCase):
             self.assertIn("Evidence bundle verification failed", result.stdout)
             self.assertFalse(output.exists())
 
+    def test_invalid_version_rejected_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for version in ("", " ", "0.1.0/preview", "0.1.0\\preview"):
+                with self.subTest(version=version):
+                    output = Path(tmp) / "not-created"
+                    result = subprocess.run(
+                        [sys.executable, str(ROOT / "scripts/package_release.py"),
+                         "--version", version, "--dist-dir", str(output)],
+                        cwd=ROOT, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("--version must be", result.stderr)
+                    self.assertFalse(output.exists())
+
     def test_archive_includes_declared_license(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
