@@ -29,6 +29,19 @@ class ReceiptTests(unittest.TestCase):
         changed["all_passed"] = False
         self.assertFalse(self.verifier.verify_bundle_data(changed).valid)
 
+    def test_nonfinite_or_negative_metric_cannot_pass(self):
+        for gate_id, key, values in (
+            ("IA02", "eoc", (float("nan"), float("inf"))),
+            ("IA04", "drift", (float("nan"), float("-inf"), -0.1)),
+            ("IA10", "rel_l2_err", (float("nan"), float("-inf"), -0.1)),
+        ):
+            for value in values:
+                with self.subTest(gate=gate_id, value=value):
+                    bundle = copy.deepcopy(self.bundle)
+                    gate = next(g for g in bundle["outcomes"] if g["gate_id"] == gate_id)
+                    gate["diagnostics"][key] = value
+                    self.assertFalse(self.verifier.verify_bundle_data(bundle).valid)
+
 
 if __name__ == "__main__":
     unittest.main()
