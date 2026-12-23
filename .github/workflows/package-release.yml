@@ -16,3 +16,5 @@ jobs:
           persist-credentials: false
       - name: Verify archived bytes, reproducibility and failed rebuilds
         run: PYTHONPATH=. python3 -m unittest discover -s tests -p test_package_release.py
+      - name: Reject inconsistent numerical evidence
+        run: PYTHONPATH=. python3 -m unittest discover -s tests -p test_evidence_receipt.py

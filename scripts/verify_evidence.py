@@ -22,6 +22,7 @@ import copy
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -147,8 +148,8 @@ class EvidenceBundleVerifier:
             # Gate IA02: Solver EOC and lake-at-rest
             elif required_id == "IA02":
                 eoc = float(diag.get("eoc", diag.get("burgers_eoc", 0.0)))
-                if eoc < 1.60:
-                    errors.append(f"Gate IA02 Burgers EOC {eoc} is below required threshold 1.60")
+                if not math.isfinite(eoc) or eoc < 1.60:
+                    errors.append(f"Gate IA02 Burgers EOC {eoc} must be finite and at least 1.60")
                 well_balanced = bool(
                     diag.get("lake_at_rest_balanced", False)
                     or (diag.get("equilibrium_residual", 1.0) < 1e-10)
@@ -168,17 +169,17 @@ class EvidenceBundleVerifier:
             # Gate IA04: MFFNO discrete conservation
             elif required_id == "IA04":
                 mass_drift = float(diag.get("drift", diag.get("relative_mass_drift", 1.0)))
-                if mass_drift > 1e-4:
+                if not math.isfinite(mass_drift) or not 0 <= mass_drift <= 1e-4:
                     errors.append(
-                        f"Gate IA04 relative mass drift {mass_drift} exceeds conservative tolerance 1e-4"
+                        f"Gate IA04 relative mass drift {mass_drift} must be finite and between 0 and 1e-4"
                     )
 
             # Gate IA10: Gradient check tolerances
             elif required_id == "IA10":
                 max_diff = float(diag.get("rel_l2_err", diag.get("max_relative_diff", 1.0)))
-                if max_diff > 1e-4:
+                if not math.isfinite(max_diff) or not 0 <= max_diff <= 1e-4:
                     errors.append(
-                        f"Gate IA10 finite-difference gradient discrepancy {max_diff} exceeds tolerance 1e-4"
+                        f"Gate IA10 finite-difference gradient discrepancy {max_diff} must be finite and between 0 and 1e-4"
                     )
 
         is_valid = (len(errors) == 0)
