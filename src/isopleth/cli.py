@@ -107,6 +107,7 @@ def doctor() -> None:
 @click.option("--output-dir", type=str, default="./data/synthetic", help="Output directory.")
 @click.option("--seed", type=int, default=42, help="RNG seed.")
 @click.option("--partition", type=str, default="train", help="Dataset partition tag.")
+@click.option("--storage-precision", type=click.Choice(["float32", "float64"]), default="float32", help="Persist trajectory precision before storage narrowing.")
 def generate_data(
     regime: str,
     trajectories: int,
@@ -116,6 +117,7 @@ def generate_data(
     output_dir: str,
     seed: int,
     partition: str,
+    storage_precision: str,
 ) -> None:
     """Generate simulation trajectories and persist HDF5 datasets."""
     if trajectories < 1:
@@ -138,6 +140,7 @@ def generate_data(
         output_dir=output_dir,
         seed=seed,
         partition=partition,
+        storage_precision=storage_precision,
     )
     gen = TrajectoryGenerator(job)
 

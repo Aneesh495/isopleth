@@ -19,6 +19,8 @@ import h5py
 import numpy as np
 import torch
 
+from isopleth.storage_precision import encode_trajectory, storage_dtype
+
 from isopleth.data.adapters import (
     GRAY_SCOTT_REGIMES,
     TheWellGrayScottAdapter,
@@ -64,6 +66,10 @@ class GeneratorJobConfig:
     chunk_size: Tuple[int, ...] = (10, 16, 64)
     seed: int = 42
     partition: str = "train"
+    storage_precision: str = "float32"
+
+    def __post_init__(self):
+        storage_dtype(self.storage_precision)
 
 
 class TrajectoryGenerator:
@@ -74,6 +80,20 @@ class TrajectoryGenerator:
         self.output_path = Path(self.config.output_dir)
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.rng = np.random.default_rng(self.config.seed)
+        self.dtype = storage_dtype(self.config.storage_precision)
+
+    def _filename(self, stem: str) -> str:
+        suffix = "" if self.config.storage_precision == "float32" else "-float64"
+        return stem + suffix + ".h5"
+
+    def _write_trajectory(self, dataset, index, values):
+        encoded, audit = encode_trajectory(values, self.config.storage_precision)
+        dataset[index] = encoded
+        attrs = dataset.attrs
+        attrs["storage_precision"] = self.config.storage_precision
+        attrs["max_abs_quantization_error"] = max(attrs.get("max_abs_quantization_error", 0.), audit["max_abs_quantization_error"])
+        for key in ("nonzero_temporal_deltas", "lost_nonzero_temporal_deltas"):
+            attrs[key] = int(attrs.get(key, 0)) + audit[key]
 
     def generate_burgers_dataset(self) -> Tuple[Path, str]:
         """Generate 1D Burgers advection-diffusion trajectories."""
@@ -83,7 +103,7 @@ class TrajectoryGenerator:
         dt = self.config.dt
         dx = 1.0 / n_cells
 
-        filename = f"burgers_{self.config.partition}_{n_traj}x{n_steps}x{n_cells}.h5"
+        filename = self._filename(f"burgers_{self.config.partition}_{n_traj}x{n_steps}x{n_cells}")
         filepath = self.output_path / filename
 
         grf = GaussianRandomField1D(
@@ -94,18 +114,18 @@ class TrajectoryGenerator:
             dset_states = h5f.create_dataset(
                 "states",
                 shape=(n_traj, n_steps, 1, n_cells),
-                dtype=np.float32,
+                dtype=self.dtype,
                 chunks=(min(10, n_traj), min(10, n_steps), 1, n_cells),
                 compression="gzip",
             )
             dset_params = h5f.create_dataset(
                 "parameters",
                 shape=(n_traj, 2),  # [nu, max_u]
-                dtype=np.float32,
+                dtype=self.dtype,
             )
 
             coords_x = np.linspace(0.0, 1.0, n_cells, endpoint=False) + 0.5 / n_cells
-            h5f.create_dataset("grid_x", data=coords_x.astype(np.float32))
+            h5f.create_dataset("grid_x", data=coords_x.astype(self.dtype))
 
             for idx in range(n_traj):
                 nu = float(self.rng.uniform(0.001, 0.02))
@@ -121,14 +141,14 @@ class TrajectoryGenerator:
                     )
                 )
 
-                traj = np.zeros((n_steps, 1, n_cells), dtype=np.float32)
-                traj[0, 0, :] = u_curr.numpy().astype(np.float32)
+                traj = np.zeros((n_steps, 1, n_cells), dtype=np.float64)
+                traj[0, 0, :] = u_curr.numpy()
 
                 for step in range(1, n_steps):
                     u_curr = solver.step(u_curr, dx=dx, dt=dt)
-                    traj[step, 0, :] = u_curr.numpy().astype(np.float32)
+                    traj[step, 0, :] = u_curr.numpy()
 
-                dset_states[idx] = traj
+                self._write_trajectory(dset_states, idx, traj)
                 dset_params[idx] = [nu, float(np.max(np.abs(u0_np)))]
 
             h5f.attrs["regime"] = "burgers_1d"
@@ -148,7 +168,7 @@ class TrajectoryGenerator:
         dx = 1.0 / n_cells
         dy = 1.0 / n_cells
 
-        filename = f"shallow_water_1d_{self.config.partition}_{n_traj}x{n_steps}x{n_cells}.h5"
+        filename = self._filename(f"shallow_water_1d_{self.config.partition}_{n_traj}x{n_steps}x{n_cells}")
         filepath = self.output_path / filename
 
         dambreak_sampler = RiemannDamBreakSampler(seed=self.config.seed)
@@ -157,18 +177,18 @@ class TrajectoryGenerator:
             dset_states = h5f.create_dataset(
                 "states",
                 shape=(n_traj, n_steps, 2, n_cells),  # [h, hu]
-                dtype=np.float32,
+                dtype=self.dtype,
                 chunks=(min(10, n_traj), min(10, n_steps), 2, n_cells),
                 compression="gzip",
             )
             dset_topo = h5f.create_dataset(
                 "bathymetry",
                 shape=(n_traj, n_cells),
-                dtype=np.float32,
+                dtype=self.dtype,
             )
 
             coords_x = np.linspace(0.0, 1.0, n_cells, endpoint=False) + 0.5 / n_cells
-            h5f.create_dataset("grid_x", data=coords_x.astype(np.float32))
+            h5f.create_dataset("grid_x", data=coords_x.astype(self.dtype))
 
             solver = ShallowWater2DSolver(
                 ShallowWaterConfig(
@@ -194,9 +214,9 @@ class TrajectoryGenerator:
                 hv2d = torch.zeros_like(h2d)
                 b2d = torch.zeros_like(h2d)
 
-                traj = np.zeros((n_steps, 2, n_cells), dtype=np.float32)
-                traj[0, 0, :] = h0_1d.astype(np.float32)
-                traj[0, 1, :] = hu0_1d.astype(np.float32)
+                traj = np.zeros((n_steps, 2, n_cells), dtype=np.float64)
+                traj[0, 0, :] = h0_1d
+                traj[0, 1, :] = hu0_1d
 
                 curr_h, curr_hu, curr_hv = h2d, hu2d, hv2d
                 # Sub-cycle if necessary to satisfy CFL condition
@@ -208,11 +228,11 @@ class TrajectoryGenerator:
                         curr_h, curr_hu, curr_hv, _ = solver.step(
                             curr_h, curr_hu, curr_hv, dx=dx, dy=dy, dt=sub_dt, bathymetry=b2d
                         )
-                    traj[step, 0, :] = curr_h[0, :].numpy().astype(np.float32)
-                    traj[step, 1, :] = curr_hu[0, :].numpy().astype(np.float32)
+                    traj[step, 0, :] = curr_h[0, :].numpy()
+                    traj[step, 1, :] = curr_hu[0, :].numpy()
 
-                dset_states[idx] = traj
-                dset_topo[idx] = b2d[0, :].numpy().astype(np.float32)
+                self._write_trajectory(dset_states, idx, traj)
+                dset_topo[idx] = b2d[0, :].numpy()
 
             h5f.attrs["regime"] = "shallow_water_1d"
             h5f.attrs["dt"] = dt
@@ -230,7 +250,7 @@ class TrajectoryGenerator:
         n_traj = self.config.num_trajectories
         dt = self.config.dt
 
-        filename = f"gray_scott_2d_{self.config.partition}_{n_traj}x{n_steps}x{nx}x{ny}.h5"
+        filename = self._filename(f"gray_scott_2d_{self.config.partition}_{n_traj}x{n_steps}x{nx}x{ny}")
         filepath = self.output_path / filename
 
         adapter = TheWellGrayScottAdapter()
@@ -240,14 +260,14 @@ class TrajectoryGenerator:
             dset_states = h5f.create_dataset(
                 "states",
                 shape=(n_traj, n_steps, 2, nx, ny),  # [u, v]
-                dtype=np.float32,
+                dtype=self.dtype,
                 chunks=(1, min(5, n_steps), 2, nx, ny),
                 compression="gzip",
             )
             dset_params = h5f.create_dataset(
                 "parameters",
                 shape=(n_traj, 2),  # [feed, kill]
-                dtype=np.float32,
+                dtype=self.dtype,
             )
 
             for idx in range(n_traj):
@@ -264,9 +284,9 @@ class TrajectoryGenerator:
                 # batch.values shape: (1, n_steps, nx, ny, 2)
                 vals = batch.values[0].numpy()  # (n_steps, nx, ny, 2)
                 # Permute to (n_steps, 2, nx, ny)
-                traj = np.transpose(vals, (0, 3, 1, 2)).astype(np.float32)
+                traj = np.transpose(vals, (0, 3, 1, 2))
 
-                dset_states[idx] = traj
+                self._write_trajectory(dset_states, idx, traj)
                 dset_params[idx] = [reg_params.feed_rate_f, reg_params.kill_rate_k]
 
             h5f.attrs["regime"] = "gray_scott_2d"
