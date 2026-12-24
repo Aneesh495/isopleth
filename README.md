@@ -248,3 +248,17 @@ Key architectural decisions are documented in `docs/adr/`:
 ## License
 
 This project is licensed under the Apache 2.0 License. See the [LICENSE](LICENSE) file for details.
+
+### Trajectory storage precision
+
+The data generator defaults to float32 storage for compatibility. Use
+`isopleth generate-data --storage-precision float64` to retain available
+solver precision for numerical evaluation; the output filename has a
+`-float64` suffix. Parameters and coordinate grids use the selected dtype.
+The `states` HDF5 dataset records the storage precision, maximum absolute
+quantization error, number of nonzero temporal deltas before storage, and
+number of those deltas collapsed to zero by storage. These compare the
+stored values against the actual pre-storage trajectory, not against a second
+already-quantized copy. They do not establish solver accuracy, restore bits
+lost upstream, or imply a trained model will improve. A float32 model must
+still explicitly handle dtype conversion and its own precision limits.
