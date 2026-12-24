@@ -37,6 +37,44 @@ class IndependentVerificationResult:
     input_sha256: str
     certificate_sha256: str
     failure_reasons: List[str] = field(default_factory=list)
+    relative_l2_scale_diagnostic: Dict[str, Any] = field(default_factory=dict)
+
+
+def _scaled_norm(vector: np.ndarray) -> float:
+    maximum = float(np.max(np.abs(vector)))
+    return float(maximum * np.linalg.norm(vector / maximum)) if maximum else 0.0
+
+
+def scaled_relative_l2(predicted: np.ndarray, reference: np.ndarray) -> Dict[str, Any]:
+    """Separate undefined zero-reference rows from scale-invariant nonzero ratios."""
+    ratios: List[float] = []
+    zero_mismatches = unrepresentable = positive = zero = 0
+    for p, r in zip(predicted, reference, strict=True):
+        p, r = np.asarray(p, dtype=np.float64), np.asarray(r, dtype=np.float64)
+        if not np.any(r):
+            zero += 1
+            zero_mismatches += int(np.any(p))
+            continue
+        positive += 1
+        scale = max(float(np.max(np.abs(p))), float(np.max(np.abs(r))))
+        with np.errstate(over="ignore", under="ignore", invalid="ignore", divide="ignore"):
+            p_scaled, r_scaled = p / scale, r / scale
+            # norm of the scaled reference can still underflow for a ratio
+            # outside the representable range. This is not a passing case.
+            denominator = _scaled_norm(r_scaled)
+            ratio = float(np.divide(_scaled_norm(p_scaled - r_scaled), denominator))
+        if not np.isfinite(ratio):
+            unrepresentable += 1
+        else:
+            ratios.append(ratio)
+    mean = sum(x / len(ratios) for x in ratios) if ratios else None
+    return {
+        "positive_reference_trajectories": positive,
+        "zero_reference_trajectories": zero,
+        "zero_reference_mismatches": zero_mismatches,
+        "unrepresentable_ratios": unrepresentable,
+        "mean_unfloored_relative_l2": mean if not unrepresentable else None,
+    }
 
 
 class IndependentTrajectoryVerifier:
@@ -127,6 +165,21 @@ class IndependentTrajectoryVerifier:
                 f"Mean relative L2 error {mean_rel_l2:.4e} exceeds tolerance {self.tolerance_rel_l2:.4e}"
             )
 
+        # The historical floor metric remains visible for prior comparisons,
+        # but it must not certify tiny nonzero errors or zero-reference drift.
+        scale_diagnostic = {} if nan_or_inf else scaled_relative_l2(flat_pred, flat_true)
+        if scale_diagnostic:
+            if scale_diagnostic["zero_reference_mismatches"]:
+                failure_reasons.append("Nonzero prediction against an exactly zero reference.")
+            if scale_diagnostic["unrepresentable_ratios"]:
+                failure_reasons.append("Unrepresentable scale-invariant relative L2 ratio.")
+            unfloored = scale_diagnostic["mean_unfloored_relative_l2"]
+            if unfloored is not None and unfloored > self.tolerance_rel_l2:
+                failure_reasons.append(
+                    f"Unfloored mean relative L2 error {unfloored:.4e} exceeds tolerance "
+                    f"{self.tolerance_rel_l2:.4e}"
+                )
+
         # 4. Mass conservation drift across time
         # Sum over spatial axes (everything after batch and time axes)
         spatial_axes = tuple(range(2, predicted.ndim)) if predicted.ndim >= 3 else (-1,)
@@ -167,6 +220,7 @@ class IndependentTrajectoryVerifier:
             "positivity_violations": pos_violations,
             "passed": passed,
             "input_hash": input_hash,
+            "relative_l2_scale_diagnostic": scale_diagnostic,
         }
         cert_json = json.dumps(cert_data, sort_keys=True)
         cert_hash = hashlib.sha256(cert_json.encode("utf-8")).hexdigest()
@@ -186,4 +240,5 @@ class IndependentTrajectoryVerifier:
             input_sha256=input_hash,
             certificate_sha256=cert_hash,
             failure_reasons=failure_reasons,
+            relative_l2_scale_diagnostic=scale_diagnostic,
         )
