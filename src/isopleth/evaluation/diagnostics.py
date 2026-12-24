@@ -17,6 +17,7 @@ import numpy as np
 import scipy.stats as stats
 import torch
 import torch.nn as nn
+from isopleth.spectral_energy import real_fft_power
 
 
 @dataclass
@@ -103,11 +104,10 @@ class SpectralDissipationAnalyzer:
             dx = self.L / float(n_cells)
 
         # FFT along spatial axis
-        fft_vals = np.fft.rfft(arr, axis=-1)
         k_indices = np.fft.rfftfreq(n_cells, d=dx)
 
         # Kinetic energy per mode: 0.5 * |u_hat|^2 / n_cells^2
-        energy_modes = 0.5 * np.mean(np.abs(fft_vals) ** 2, axis=0) / (n_cells**2)
+        energy_modes = 0.5 * np.mean(real_fft_power(arr), axis=0)
         total_ke = float(np.sum(energy_modes))
 
         # Enstrophy in 1D: integral of (du/dx)^2 ~ sum(k^2 * E(k))
@@ -211,9 +211,8 @@ class ConservationDriftPowerSpectrum:
 
         # 2. Detrend series to isolate periodic fluctuations
         detrended = series - secular_rate * times
-        fft_vals = np.fft.rfft(detrended)
         freqs = np.fft.rfftfreq(n_steps, d=dt)
-        psd = (np.abs(fft_vals) ** 2) / float(n_steps)
+        psd = real_fft_power(detrended) * n_steps
 
         # Skip zero frequency (DC component)
         if len(psd) > 1:

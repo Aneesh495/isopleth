@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
+from isopleth.spectral_energy import real_fft_power
 
 
 @dataclass
@@ -206,8 +207,8 @@ class IndependentTrajectoryVerifier:
         # 6. Spectral energy ratio (pred / true)
         flat_last_pred = flat_pred[-1]
         flat_last_true = flat_true[-1]
-        fft_pred = np.abs(np.fft.rfft(flat_last_pred)) ** 2
-        fft_true = np.abs(np.fft.rfft(flat_last_true)) ** 2
+        fft_pred = real_fft_power(flat_last_pred) * flat_last_pred.size**2
+        fft_true = real_fft_power(flat_last_true) * flat_last_true.size**2
         spec_ratio = float(np.sum(fft_pred) / (np.sum(fft_true) + 1e-12))
 
         passed = len(failure_reasons) == 0

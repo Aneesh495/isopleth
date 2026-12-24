@@ -22,6 +22,8 @@ jobs:
           python -m pip install 'numpy==2.5.3' 'scipy==1.18.1' 'h5py==3.16.0'
       - name: Check exact moments and real PyTorch trajectory normalization
         run: |
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_parseval_energy.py' -v
+          PYTHONPATH=src python -m unittest discover -s tests -p 'test_parseval_diagnostics.py' -v
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_field_moments.py' -v
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_field_normalizer.py' -v
           PYTHONPATH=src python -m unittest discover -s tests -p "test_storage_precision.py" -v
