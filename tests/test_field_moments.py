@@ -37,3 +37,49 @@ class FieldMomentsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stat.update(np.array(values))
         self.assertEqual(stat.count, 0)
+
+
+class ScaleInvariantVerificationTests(unittest.TestCase):
+    def verifier(self):
+        # The independent checker itself has no neural-network dependency.
+        import importlib.util
+        import sys
+        from pathlib import Path
+        source = Path(__file__).resolve().parents[1] / "src/isopleth/evaluation/independent_check.py"
+        spec = importlib.util.spec_from_file_location("isopleth_independent_test", source)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module.IndependentTrajectoryVerifier(enforce_positivity=False)
+
+    def test_fixed_relative_error_cannot_disappear_at_tiny_scale(self):
+        verifier = self.verifier()
+        for scale in (1., 1e-15, 1e-30, 1e-150):
+            actual = np.full((1, 2, 3), scale)
+            result = verifier.verify_arrays(2*actual, actual)
+            with self.subTest(scale=scale):
+                self.assertFalse(result.passed_all_gates)
+                self.assertAlmostEqual(
+                    result.relative_l2_scale_diagnostic["mean_unfloored_relative_l2"], 1.
+                )
+        clean = verifier.verify_arrays(actual, actual)
+        self.assertTrue(clean.passed_all_gates)
+
+    def test_zero_reference_mismatch_is_not_a_small_error(self):
+        verifier = self.verifier()
+        actual = np.zeros((1, 2, 3))
+        clean = verifier.verify_arrays(actual, actual)
+        self.assertTrue(clean.passed_all_gates)
+        self.assertIsNone(clean.relative_l2_scale_diagnostic["mean_unfloored_relative_l2"])
+        bad = verifier.verify_arrays(actual + 1e-30, actual)
+        self.assertFalse(bad.passed_all_gates)
+        self.assertEqual(bad.relative_l2_scale_diagnostic["zero_reference_mismatches"], 1)
+
+
+    def test_large_but_representable_ratio_is_not_lost_to_squared_underflow(self):
+        verifier = self.verifier()
+        result = verifier.verify_arrays(np.ones((1,2,3)), np.full((1,2,3), 1e-200))
+        diagnostic = result.relative_l2_scale_diagnostic
+        self.assertFalse(result.passed_all_gates)
+        self.assertEqual(diagnostic["unrepresentable_ratios"], 0)
+        self.assertAlmostEqual(diagnostic["mean_unfloored_relative_l2"] / 1e200, 1.)
