@@ -15,6 +15,7 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 
 from isopleth.data.contracts import PhysicalFamily, Role, TrajectoryBatch
+from isopleth.moments import FieldMoments
 
 @dataclass
 class NormalizerStats:
@@ -57,33 +58,19 @@ class FieldNormalizer:
             raise ValueError("Cannot fit FieldNormalizer on empty batch sequence")
 
         field_names = batches[0].field_names
-        # Accumulate sums for mean and std
-        counts: Dict[str, int] = {f: 0 for f in field_names}
-        sums: Dict[str, float] = {f: 0.0 for f in field_names}
-        sq_sums: Dict[str, float] = {f: 0.0 for f in field_names}
-        mins: Dict[str, float] = {f: float("inf") for f in field_names}
-        maxs: Dict[str, float] = {f: float("-inf") for f in field_names}
-
+        # Merge centered per-chunk moments in float64, not E[x²] - E[x]².
+        # A float32 nearly constant field can lose its entire variance in the
+        # raw-moment expression even at ordinary physical scales.
+        moments = {name: FieldMoments() for name in field_names}
         for batch in batches:
             for fname in field_names:
                 tensor = batch.extract_field(fname).detach().cpu().numpy()
-                n = tensor.size
-                counts[fname] += n
-                s = float(np.sum(tensor))
-                sq = float(np.sum(tensor**2))
-                sums[fname] += s
-                sq_sums[fname] += sq
-                mins[fname] = min(mins[fname], float(np.min(tensor)))
-                maxs[fname] = max(maxs[fname], float(np.max(tensor)))
+                moments[fname].update(tensor)
 
-        mean_dict = {}
-        std_dict = {}
-        for fname in field_names:
-            m = sums[fname] / counts[fname]
-            var = (sq_sums[fname] / counts[fname]) - (m**2)
-            s = math.sqrt(max(var, 1e-12))
-            mean_dict[fname] = m
-            std_dict[fname] = s
+        mean_dict = {name: m.mean for name, m in moments.items()}
+        std_dict = {name: math.sqrt(max(m.variance, 1e-12)) for name, m in moments.items()}
+        mins = {name: m.minimum for name, m in moments.items()}
+        maxs = {name: m.maximum for name, m in moments.items()}
 
         stats = NormalizerStats(
             field_names=field_names,
