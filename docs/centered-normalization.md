@@ -30,3 +30,15 @@ have unchanged energy at every frequency while exhibiting substantial
 pointwise error. A uniform amplitude change at fixed phase has zero
 phase contribution. These are diagnostic components, not a substitute
 for the physical conservation or rollout metrics; no shift is fitted.
+
+### Finite-domain boundary accounting
+
+`finite_domain_error(reference, prediction, shift=(dy, dx))` evaluates a
+specified shift without wraparound. It reports overlap count, paired
+mean-square error, and the unpaired squared energy of both fields.
+Their sum divided by the support union size is the error under explicit
+zero extension outside each field. That boundary condition is a
+diagnostic assumption, not a property of arbitrary PDEs. In a synthetic
+12×12 shifted control, paired MSE was zero at 62.5% overlap despite
+large boundary energy. An absent overlap yields null paired MSE rather
+than a perfect fit. No offset is fitted.
