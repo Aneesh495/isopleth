@@ -19,3 +19,14 @@ batch partition/order controls, plus an ordinary float32 depth field.
 The real trajectory integration checks that transformed depth fluctuations
 have unit second moment and the inverse transformation recovers the input.
 Run the two test files with the documented project dependencies.
+
+### Spatial phase versus amplitude diagnostics
+
+`from isopleth.spectral_energy import spectral_error_components` compares
+two aligned real periodic fields. The returned amplitude and phase
+mean-square contributions sum to the full complex Fourier error, which
+equals spatial mean-square error by Parseval. A translated field can
+have unchanged energy at every frequency while exhibiting substantial
+pointwise error. A uniform amplitude change at fixed phase has zero
+phase contribution. These are diagnostic components, not a substitute
+for the physical conservation or rollout metrics; no shift is fitted.

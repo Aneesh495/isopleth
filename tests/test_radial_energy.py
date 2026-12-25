@@ -32,3 +32,35 @@ class RadialEnergyTests(unittest.TestCase):
         for u,l,v in [(np.zeros((2,3)),0,None),(np.zeros((0,3)),1,None),
                       (np.zeros((2,3)),1,np.zeros((3,2))),(np.full((2,3),np.nan),1,None)]:
             with self.assertRaises(ValueError): radial_kinetic_energy(u,l,v)
+
+
+from isopleth.spectral_energy import spectral_error_components
+
+class SpectralErrorTests(unittest.TestCase):
+    def test_translation_preserves_power_but_not_field(self):
+        for shape in [(17,), (8,), (5,7), (8,10)]:
+            rng = np.random.default_rng(19)
+            field = rng.normal(size=shape)
+            shifted = np.roll(field, 1, axis=-1)
+            r = spectral_error_components(field, shifted)
+            self.assertLess(r["amplitude_mse"],1e-28)
+            self.assertGreater(r["phase_mse"],0.1)
+            self.assertAlmostEqual(r["mse"],np.mean((field-shifted)**2),places=12)
+            self.assertAlmostEqual(r["amplitude_mse"] + r["phase_mse"],r["mse"],places=12)
+
+    def test_amplitude_and_mixed_components(self):
+        a = np.arange(12.).reshape(3,4)
+        r = spectral_error_components(a, 2*a)
+        self.assertAlmostEqual(r["phase_mse"],0.,places=25)
+        self.assertAlmostEqual(r["amplitude_mse"],np.mean(a*a),places=12)
+        rng = np.random.default_rng(77)
+        for _ in range(30):
+            x,y = rng.normal(size=(2,5,9))
+            r = spectral_error_components(x,y)
+            self.assertGreaterEqual(min(r.values()),0)
+            self.assertAlmostEqual(r["amplitude_mse"] + r["phase_mse"],np.mean((x-y)**2),places=12)
+
+    def test_invalid_inputs(self):
+        for a,b in [(np.ones(3), np.ones(4)), ([], []), ([1j], [1j]), ([np.nan],[0]), (np.zeros((2,2,2)),np.zeros((2,2,2)))]:
+            with self.assertRaises(ValueError):
+                spectral_error_components(a,b)

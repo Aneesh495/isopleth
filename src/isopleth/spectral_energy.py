@@ -53,3 +53,30 @@ def radial_kinetic_energy(u: np.ndarray, domain_length: float,
     centers = np.arange(len(masses), dtype=np.float64) / length
     gradient_energy = float(np.sum((2*np.pi*radius/length)**2 * energy))
     return centers, masses, gradient_energy
+
+
+def spectral_error_components(reference: np.ndarray, prediction: np.ndarray) -> dict[str, float]:
+    """Split aligned real 1D/2D field MSE into Fourier amplitude and phase terms.
+
+    Full complex FFT with forward normalization includes DC and every signed
+    frequency. For coefficients A and B, |A-B|² equals
+    (|A|-|B|)² + |A||B| |A/|A| - B/|B||²; when either is zero the
+    second term is zero. No spatial registration is performed, and this
+    diagnostic does not assume the prediction should be shifted to match.
+    """
+    a, b = np.asarray(reference), np.asarray(prediction)
+    if (a.shape != b.shape or a.ndim not in (1, 2) or not all(a.shape)
+            or a.dtype.kind not in "fiu" or b.dtype.kind not in "fiu"
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise ValueError("expected equal nonempty finite real 1D or 2D fields")
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        a_hat, b_hat = np.fft.fftn(a, norm="forward"), np.fft.fftn(b, norm="forward")
+        aa, bb = np.abs(a_hat), np.abs(b_hat)
+        direction_a = np.divide(a_hat, aa, out=np.zeros_like(a_hat), where=aa > 0)
+        direction_b = np.divide(b_hat, bb, out=np.zeros_like(b_hat), where=bb > 0)
+        amplitude = float(np.sum((aa - bb)**2))
+        phase = float(np.sum((np.sqrt(aa) * np.sqrt(bb) * np.abs(direction_a - direction_b))**2))
+        mse = float(np.sum(np.abs(a_hat - b_hat)**2))
+    if not np.isfinite([amplitude, phase, mse]).all():
+        raise ValueError("field error is not representable as finite float64")
+    return {"amplitude_mse": amplitude, "phase_mse": phase, "mse": mse}
