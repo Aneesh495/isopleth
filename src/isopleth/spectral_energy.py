@@ -125,3 +125,54 @@ def finite_domain_error(reference: np.ndarray, prediction: np.ndarray, *,
             "reference_only_squared_error":outside_a,
             "prediction_only_squared_error":outside_b,
             "zero_extended_mse":total/union}
+
+
+def spatial_fluctuation_error(reference, prediction, *, spatial_ndim):
+    """Separate spatially uniform bias from fluctuation error per field.
+
+    Spatial axes are the final one or two axes; leading axes are independent
+    fields/times. Relative fluctuation error uses centered reference energy,
+    not total energy dominated by background. Zero reference fluctuation
+    energy yields null. This is a descriptive error decomposition, not a
+    conserved quantity or verification of a physical evolution law.
+    """
+    a, b = np.asarray(reference), np.asarray(prediction)
+    if (a.shape != b.shape or a.size == 0 or isinstance(spatial_ndim, bool)
+            or not isinstance(spatial_ndim, (int, np.integer))
+            or spatial_ndim not in (1, 2) or a.ndim < spatial_ndim
+            or a.dtype.kind not in "fiu" or b.dtype.kind not in "fiu"
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise ValueError("expected aligned finite real fields and one or two spatial axes")
+    a, b = a.astype(np.float64), b.astype(np.float64)
+    scale = max(float(np.max(np.abs(a))), float(np.max(np.abs(b)))) or 1.0
+    if not np.isfinite(scale):
+        raise ValueError("field magnitude is not representable")
+    a, b = a / scale, b / scale
+    axes = tuple(range(a.ndim-spatial_ndim, a.ndim))
+    difference = b - a
+    bias = difference.mean(axis=axes, keepdims=True)
+    fluctuation = difference - bias
+    centered = a - a.mean(axis=axes, keepdims=True)
+    # Constant slices can have roundoff in their computed mean.
+    constant = np.max(a, axis=axes, keepdims=True) == np.min(a, axis=axes, keepdims=True)
+    centered = np.where(constant, 0.0, centered)
+    total = float(np.mean(difference**2))
+    fluct = float(np.mean(fluctuation**2))
+    target_total = float(np.mean(a**2))
+    target_fluct = float(np.mean(centered**2))
+    def physical_mse(x):
+        result = float(x) * scale * scale
+        if not np.isfinite(result):
+            raise ValueError("physical mean square is not representable")
+        return result
+    def relative(numerator, denominator):
+        if not denominator:
+            return None
+        value = float(np.sqrt(numerator) / np.sqrt(denominator))
+        if not np.isfinite(value):
+            raise ValueError("relative error is not representable")
+        return value
+    return {"mse": physical_mse(total), "mean_bias_mse": physical_mse(np.mean(bias**2)),
+            "fluctuation_mse": physical_mse(fluct),
+            "relative_l2": relative(total, target_total),
+            "fluctuation_relative_l2": relative(fluct, target_fluct)}
