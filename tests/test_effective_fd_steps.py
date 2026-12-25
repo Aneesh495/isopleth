@@ -2,6 +2,9 @@
 import math
 import unittest
 import torch
+# Initialize the data package first, as the application does; its eager
+# generator/solver exports are otherwise order-sensitive.
+import isopleth.data.contracts
 from isopleth.inverse.gradient_checks import GradientVerificationSuite
 
 
