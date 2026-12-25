@@ -42,3 +42,15 @@ diagnostic assumption, not a property of arbitrary PDEs. In a synthetic
 12×12 shifted control, paired MSE was zero at 62.5% overlap despite
 large boundary energy. An absent overlap yields null paired MSE rather
 than a perfect fit. No offset is fitted.
+
+### Per-field spatial fluctuation error
+
+`spatial_fluctuation_error` treats the final one or two axes as spatial
+coordinates. The uniform per-field bias mean square plus centered error
+mean square equals total error mean square. Report fluctuation-relative L2
+against centered reference energy, independently of raw relative L2.
+A zero reference energy gives an undefined (null) normalized result.
+This complements rather than replaces spectral or conservation metrics.
+A 400-case synthetic inversion control with large positive backgrounds
+showed raw relative L2 median 0.03284 versus centered 1.94448; 391 cases
+had raw L2 below 0.1 yet centered above one. No trained-model claim follows.
