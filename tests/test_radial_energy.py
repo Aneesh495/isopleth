@@ -64,3 +64,36 @@ class SpectralErrorTests(unittest.TestCase):
         for a,b in [(np.ones(3), np.ones(4)), ([], []), ([1j], [1j]), ([np.nan],[0]), (np.zeros((2,2,2)),np.zeros((2,2,2)))]:
             with self.assertRaises(ValueError):
                 spectral_error_components(a,b)
+
+
+from isopleth import spectral_energy
+
+class FiniteDomainErrorTests(unittest.TestCase):
+    def test_overlap_can_hide_large_boundary_error(self):
+        a=np.arange(1,13,dtype=float).reshape(3,4)
+        b=np.full_like(a,100); b[1:,1:]=a[:-1,:-1]
+        got=spectral_energy.finite_domain_error(a,b,shift=(-1,-1))
+        self.assertEqual(got["overlap_count"],6)
+        self.assertEqual(got["paired_mse"],0)
+        self.assertEqual(got["reference_only_squared_error"],float(np.square(a[2,:]).sum()+np.square(a[:2,3]).sum()))
+        self.assertEqual(got["prediction_only_squared_error"],60000)
+        self.assertGreater(got["zero_extended_mse"],3000)
+
+    def test_union_grid_oracle_and_no_overlap(self):
+        rng=np.random.default_rng(350)
+        for shape in [(5,),(4,6)]:
+            for _ in range(25):
+                a,b=rng.normal(size=(2,*shape))
+                shift=tuple(int(rng.integers(-n-1,n+2)) for n in shape)
+                aa={i:float(a[i]) for i in np.ndindex(shape)}
+                bb={tuple(i+j for i,j in zip(idx,shift)):float(b[idx]) for idx in np.ndindex(shape)}
+                both=aa.keys() & bb.keys(); union=aa.keys() | bb.keys()
+                expected=sum((aa.get(i,0)-bb.get(i,0))**2 for i in union)/len(union)
+                got=spectral_energy.finite_domain_error(a,b,shift=shift)
+                self.assertEqual(got["overlap_count"],len(both))
+                self.assertEqual(got["union_count"],len(union))
+                self.assertAlmostEqual(got["zero_extended_mse"],expected,places=12)
+                if not both:self.assertIsNone(got["paired_mse"])
+                else:self.assertAlmostEqual(got["paired_mse"],sum((aa[i]-bb[i])**2 for i in both)/len(both))
+        with self.assertRaises(ValueError): spectral_energy.finite_domain_error([1],[2],shift=(.5,))
+        with self.assertRaises(ValueError): spectral_energy.finite_domain_error([1],[np.nan],shift=(0,))

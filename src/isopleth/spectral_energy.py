@@ -80,3 +80,48 @@ def spectral_error_components(reference: np.ndarray, prediction: np.ndarray) -> 
     if not np.isfinite([amplitude, phase, mse]).all():
         raise ValueError("field error is not representable as finite float64")
     return {"amplitude_mse": amplitude, "phase_mse": phase, "mse": mse}
+
+
+def finite_domain_error(reference: np.ndarray, prediction: np.ndarray, *,
+                        shift: tuple[int, ...]) -> dict[str, float | int | None]:
+    """Audit a specified nonperiodic offset using pair and boundary energies.
+
+    Apply `shift` to the prediction's coordinates, never wrap. The overlap
+    MSE excludes unsupported points; zero-extended MSE instead uses the
+    union of the two supports, explicitly assuming zero outside each
+    field. Report both unpaired energies separately so users need not
+    adopt that boundary assumption. No optimization of shift is implied.
+    """
+    a,b=np.asarray(reference),np.asarray(prediction)
+    if (a.shape!=b.shape or a.ndim not in (1,2) or not all(a.shape)
+            or a.dtype.kind not in "fiu" or b.dtype.kind not in "fiu"
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise ValueError("expected equal nonempty finite real 1D or 2D fields")
+    if (not isinstance(shift,(tuple,list)) or len(shift)!=a.ndim
+            or any(isinstance(s,(bool,np.bool_)) or not isinstance(s,(int,np.integer)) for s in shift)):
+        raise ValueError("shift requires one integer per axis")
+    shift=tuple(map(int,shift))
+    a,b=a.astype(np.float64),b.astype(np.float64)
+    overlap=int(np.prod([max(0,n-abs(s)) for n,s in zip(a.shape,shift)]))
+    amask,bmask=np.ones(a.shape,dtype=bool),np.ones(b.shape,dtype=bool)
+    with np.errstate(over="ignore",invalid="ignore"):
+        if overlap:
+            sa=tuple(slice(max(s,0),min(n,n+s)) for n,s in zip(a.shape,shift))
+            sb=tuple(slice(max(-s,0),min(n,n-s)) for n,s in zip(a.shape,shift))
+            pair=float(np.square(a[sa]-b[sb]).sum())
+            amask[sa]=False;bmask[sb]=False
+        else:
+            pair=0.
+        outside_a=float(np.square(a[amask]).sum())
+        outside_b=float(np.square(b[bmask]).sum())
+        total=pair+outside_a+outside_b
+    if not np.isfinite(total):
+        raise ValueError("field error is not representable as finite float64")
+    union=2*a.size-overlap
+    return {"overlap_count":overlap,"union_count":union,
+            "overlap_fraction":overlap/a.size,
+            "paired_mse":pair/overlap if overlap else None,
+            "paired_squared_error":pair,
+            "reference_only_squared_error":outside_a,
+            "prediction_only_squared_error":outside_b,
+            "zero_extended_mse":total/union}
