@@ -8,6 +8,7 @@ relative to true numerical solvers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Callable, Dict, List, Optional, Tuple, Union
 import numpy as np
 import torch
@@ -29,6 +30,9 @@ class FiniteDifferenceCheckResult:
     passed: bool
     epsilon: float
     precision_used: str
+    min_effective_step: float
+    max_effective_step: float
+    asymmetric_coordinates: int
 
 
 @dataclass
@@ -72,8 +76,14 @@ class GradientVerificationSuite:
         tolerance: float = 1e-5,
     ) -> FiniteDifferenceCheckResult:
         """Compares autograd gradient with central finite difference in float64."""
+        if not math.isfinite(epsilon) or epsilon <= 0:
+            raise ValueError("finite-difference epsilon must be finite and positive")
+        if not math.isfinite(tolerance) or tolerance <= 0:
+            raise ValueError("finite-difference tolerance must be finite and positive")
         # Convert to float64 for high-precision finite differencing
         x_d = x.clone().detach().to(dtype=torch.float64).requires_grad_(True)
+        if x_d.numel() == 0 or not torch.isfinite(x_d).all():
+            raise ValueError("finite-difference input must be finite and nonempty")
 
         loss = objective_fn(x_d)
         loss.backward()
@@ -84,19 +94,30 @@ class GradientVerificationSuite:
         num_elements = flat_x.numel()
         fd_grad_flat = torch.zeros(num_elements, dtype=torch.float64, device=x.device)
 
+        min_step, max_step, asymmetric = math.inf, 0.0, 0
+        base_loss = loss.detach()
         with torch.no_grad():
             for i in range(num_elements):
                 flat_p = flat_x.clone()
                 flat_p[i] += epsilon
-                xp = flat_p.view_as(x_d)
-                lp = objective_fn(xp)
-
                 flat_m = flat_x.clone()
                 flat_m[i] -= epsilon
-                xm = flat_m.view_as(x_d)
-                lm = objective_fn(xm)
+                hp = float((flat_p[i] - flat_x[i]).item())
+                hm = float((flat_x[i] - flat_m[i]).item())
+                width = hp + hm
+                if hp <= 0 or hm <= 0 or not math.isfinite(width):
+                    raise ValueError(f"finite-difference perturbation not representable at coordinate {i}")
+                min_step = min(min_step, hp, hm)
+                max_step = max(max_step, hp, hm)
+                asymmetric += int(hp != hm)
+                lp = objective_fn(flat_p.view_as(x_d))
+                lm = objective_fn(flat_m.view_as(x_d))
 
-                fd_grad_flat[i] = (lp - lm) / (2.0 * epsilon)
+                # Exact derivative of the interpolating quadratic on the
+                # achieved nonuniform stencil, rather than the nominal step.
+                forward = (lp - base_loss) / hp
+                backward = (base_loss - lm) / hm
+                fd_grad_flat[i] = (hm / width) * forward + (hp / width) * backward
 
         fd_grad = fd_grad_flat.view_as(x_d)
 
@@ -116,6 +137,9 @@ class GradientVerificationSuite:
             passed=passed,
             epsilon=epsilon,
             precision_used="float64",
+            min_effective_step=min_step,
+            max_effective_step=max_step,
+            asymmetric_coordinates=asymmetric,
         )
 
 
