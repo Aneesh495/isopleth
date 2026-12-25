@@ -30,3 +30,4 @@ jobs:
           PYTHONPATH=src python -m unittest discover -s tests -p "test_storage_precision.py" -v
           PYTHONPATH=src python -m unittest discover -s tests -p "test_storage_precision_hdf5.py" -v
           PYTHONPATH=src python -m unittest discover -s tests -p "test_effective_fd_steps.py" -v
+          PYTHONPATH=src python -m unittest discover -s tests -p "test_direct_observation_support.py" -v

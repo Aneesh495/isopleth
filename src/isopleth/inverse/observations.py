@@ -12,6 +12,21 @@ from typing import Optional, Tuple
 import numpy as np
 import torch
 
+@dataclass(frozen=True)
+class DirectObservationSupport:
+    """Exact coordinate-sampling rank, before any dynamical model or prior.
+
+    Each selected scalar coordinate is a row of an identity matrix. This
+    says nothing about dynamical observability or inferred latent variables.
+    """
+    initial_coordinates: int
+    initial_rank: int
+    initial_nullity: int
+    trajectory_coordinates: int
+    trajectory_rank: int
+    trajectory_nullity: int
+
+
 @dataclass
 class ObservationRecord:
     observed_values: torch.Tensor    # [T_obs, n_sensors, ...]
@@ -21,6 +36,19 @@ class ObservationRecord:
     noise_sigma: float
     temporal_subsample_stride: int
     spatial_coverage_fraction: float
+
+    def direct_sampling_support(self) -> DirectObservationSupport:
+        """Certify the known direct sampling nullspace from the actual mask."""
+        mask = self.mask
+        if mask.dtype != torch.bool or mask.ndim not in (2, 4) or mask.numel() == 0:
+            raise ValueError("direct observation support requires a nonempty Boolean 1D/2D trajectory mask")
+        initial = mask[0]
+        initial_rank = int(torch.count_nonzero(initial).item())
+        rank = int(torch.count_nonzero(mask).item())
+        return DirectObservationSupport(
+            initial.numel(), initial_rank, initial.numel() - initial_rank,
+            mask.numel(), rank, mask.numel() - rank,
+        )
 
 class SparseObservationOperator:
     """Simulates sparse point sensors and noisy temporal measurements."""
