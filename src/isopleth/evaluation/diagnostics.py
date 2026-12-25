@@ -17,7 +17,7 @@ import numpy as np
 import scipy.stats as stats
 import torch
 import torch.nn as nn
-from isopleth.spectral_energy import real_fft_power
+from isopleth.spectral_energy import real_fft_power, radial_kinetic_energy
 
 
 @dataclass
@@ -138,48 +138,24 @@ class SpectralDissipationAnalyzer:
         u: Union[np.ndarray, torch.Tensor],
         v: Optional[Union[np.ndarray, torch.Tensor]] = None,
     ) -> SpectralDissipationMetrics:
-        """Compute isotropic radially averaged 2D energy spectrum."""
-        if isinstance(u, torch.Tensor):
-            arr_u = u.detach().cpu().numpy()
-        else:
-            arr_u = np.asarray(u, dtype=np.float64)
+        """Compute full-shell 2D kinetic energy and an exact gradient-energy moment.
 
-        if arr_u.ndim == 2:
-            arr_u = arr_u[None, :, :]
-
-        _, ny, nx = arr_u.shape
-        fft_u = np.fft.fft2(arr_u, axes=(-2, -1))
-        energy_2d = 0.5 * np.mean(np.abs(fft_u) ** 2, axis=0) / ((nx * ny) ** 2)
-
-        if v is not None:
-            arr_v = v.detach().cpu().numpy() if isinstance(v, torch.Tensor) else np.asarray(v)
-            if arr_v.ndim == 2:
-                arr_v = arr_v[None, :, :]
-            fft_v = np.fft.fft2(arr_v, axes=(-2, -1))
-            energy_2d += 0.5 * np.mean(np.abs(fft_v) ** 2, axis=0) / ((nx * ny) ** 2)
-
-        # Radially average 2D spectrum into 1D wavenumber bins
-        kx = np.fft.fftfreq(nx, d=self.L / nx)
-        ky = np.fft.fftfreq(ny, d=self.L / ny)
-        k_radius = np.sqrt(kx[None, :] ** 2 + ky[:, None] ** 2)
-
-        k_bins = np.arange(0.5, min(nx, ny) // 2, 1.0)
-        e_radial = np.zeros(len(k_bins) - 1, dtype=np.float64)
-
-        for i in range(len(k_bins) - 1):
-            mask = (k_radius >= k_bins[i]) & (k_radius < k_bins[i + 1])
-            if np.any(mask):
-                e_radial[i] = np.mean(energy_2d[mask])
-
-        mid_k = 0.5 * (k_bins[:-1] + k_bins[1:])
-        valid = (mid_k > 2.0) & (e_radial > 1e-15)
+        Shell energy is a sum, not a per-mode average. Only interior shells
+        participate in the slope fit, since outer corners lack isotropic support.
+        The legacy enstrophy field denotes the spectral gradient-energy moment,
+        not curl-only enstrophy of a general compressible vector field.
+        """
+        arr_u = u.detach().cpu().numpy() if isinstance(u, torch.Tensor) else np.asarray(u)
+        arr_v = v.detach().cpu().numpy() if isinstance(v, torch.Tensor) else v
+        mid_k, e_radial, enstrophy = radial_kinetic_energy(arr_u, self.L, arr_v)
+        ny, nx = arr_u.shape[-2:]
+        valid = ((mid_k > 2.0) & (mid_k*self.L + .5 < min(nx, ny)/2)
+                 & (e_radial > 1e-15))
         if np.sum(valid) > 3:
             slope, _ = np.polyfit(np.log(mid_k[valid]), np.log(e_radial[valid]), deg=1)
         else:
             slope = 0.0
-
-        total_ke = float(np.sum(energy_2d))
-        enstrophy = float(np.sum((2.0 * np.pi * mid_k) ** 2 * e_radial))
+        total_ke = float(np.sum(e_radial))
 
         return SpectralDissipationMetrics(
             wavenumbers=mid_k,
