@@ -37,3 +37,10 @@ class DirectObservationSupportTests(unittest.TestCase):
         decimated.mask = decimated.mask.float()
         with self.assertRaisesRegex(ValueError, "Boolean"):
             decimated.direct_sampling_support()
+
+    def test_public_generator_reexports_still_resolve_after_direct_observation_import(self):
+        from isopleth.data import TrajectoryGenerator
+        from isopleth.data.generators import TrajectoryGenerator as Direct
+        from isopleth.numerics.burgers import Burgers1DSolver
+        self.assertIs(TrajectoryGenerator, Direct)
+        self.assertTrue(callable(Burgers1DSolver))

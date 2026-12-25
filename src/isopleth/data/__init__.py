@@ -20,11 +20,6 @@ from isopleth.data.contracts import (
     TrajectoryBatch,
     TrajectoryProvenance,
 )
-from isopleth.data.generators import (
-    GeneratorJobConfig,
-    PartitionBatchOrchestrator,
-    TrajectoryGenerator,
-)
 from isopleth.data.loaders import (
     FieldNormalizer,
     NormalizerStats,
@@ -46,6 +41,22 @@ from isopleth.data.samplers import (
     ShallowWaterTopographySampler,
     sample_initial_conditions_torch,
 )
+
+# Generators depend on numerical solvers, whose own imports need the data
+# contracts. Resolve these public re-exports only when requested so importing
+# a contract or an inverse observation operator cannot re-enter a half-loaded
+# solver module. Existing from-isopleth.data imports remain available.
+_GENERATOR_EXPORTS = {"GeneratorJobConfig", "PartitionBatchOrchestrator", "TrajectoryGenerator"}
+
+
+def __getattr__(name: str):
+    if name in _GENERATOR_EXPORTS:
+        from importlib import import_module
+        value = getattr(import_module("isopleth.data.generators"), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "BoundaryCondition",
