@@ -51,3 +51,61 @@ def test_enstrophy_dissipation_analyzer_2d() -> None:
     assert metrics["peak_vorticity"] > 0.0
     assert metrics["palinstrophy"] > 0.0
     assert metrics["enstrophy_dissipation_rate"] > 0.0
+
+
+@pytest.mark.parametrize("n", [128, 255, 1024])
+@pytest.mark.parametrize("kind", ["random", "wave", "periodic", "constant", "offset", "near-periodic"])
+def test_second_order_fft_matches_literal_curve_and_slope(n, kind):
+    rng = np.random.default_rng(2401)
+    x = np.arange(n, dtype=np.float64)
+    if kind == "random":
+        rows = rng.normal(size=(2, n))
+    elif kind == "constant":
+        rows = np.broadcast_to([[7.0], [-3.0]], (2, n)).copy()
+    elif kind in ("periodic", "near-periodic"):
+        rows = np.stack([np.sin(2*np.pi*(x % 8)/8 + b) for b in (0.0, 0.7)])
+        if kind == "near-periodic":
+            rows += rng.normal(scale=1e-7, size=rows.shape)
+    else:
+        rows = np.stack([np.sin(2*np.pi*x/n + b) for b in (0.0, 0.7)])
+        if kind == "offset":
+            rows += 1e12
+
+    analyzer = SpatialStructureFunctionAnalyzer(domain_length=3.0)
+    literal = analyzer.compute_structure_functions_1d(rows, orders=(1, 2))
+    fast = analyzer.compute_structure_functions_1d(rows, orders=(2,))
+    np.testing.assert_array_equal(fast.separation_distances, literal.separation_distances)
+    np.testing.assert_allclose(fast.structure_functions[2], literal.structure_functions[2],
+                               rtol=1e-10, atol=0.0)
+    assert fast.scaling_exponents[2] == pytest.approx(literal.scaling_exponents[2], abs=1e-10)
+
+
+def test_second_order_fft_reduces_literal_work_without_hiding_periodic_zeros(monkeypatch):
+    n = 1024
+    rng = np.random.default_rng(88)
+    rows = rng.normal(size=(2, n))
+    periodic = np.tile(np.arange(8, dtype=np.float64), n // 8)[None, :]
+    analyzer = SpatialStructureFunctionAnalyzer()
+    original_roll = np.roll
+    calls = []
+
+    def counted_roll(*args, **kwargs):
+        calls.append(kwargs["shift"])
+        return original_roll(*args, **kwargs)
+
+    monkeypatch.setattr(np, "roll", counted_roll)
+    result = analyzer.compute_structure_functions_1d(rows, orders=(2,))
+    assert len(calls) == 0
+    assert np.all(result.structure_functions[2] > 0.0)
+    repeated = analyzer.compute_structure_functions_1d(periodic, orders=(2,))
+    assert len(calls) == n // 16
+    assert np.all(repeated.structure_functions[2][7::8] == 0.0)
+    calls.clear()
+    analyzer.compute_structure_functions_1d(rows[:, :32], orders=(2,))
+    assert len(calls) == 16
+    calls.clear()
+    analyzer.compute_structure_functions_1d(rows, orders=(1, 2))
+    assert len(calls) == n // 2
+    calls.clear()
+    analyzer.compute_structure_functions_1d(torch.tensor(rows, dtype=torch.float32), orders=(2,))
+    assert len(calls) == n // 2

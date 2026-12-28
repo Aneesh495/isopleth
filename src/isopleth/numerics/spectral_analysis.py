@@ -73,13 +73,20 @@ class SpatialStructureFunctionAnalyzer:
         sf_dict: Dict[int, np.ndarray] = {p: np.zeros(len(lag_indices), dtype=np.float64) for p in orders}
         scaling_exponents: Dict[int, float] = {}
 
-        for idx, lag in enumerate(lag_indices):
-            # Difference with periodic wrap-around
-            diff = np.roll(arr, shift=-lag, axis=-1) - arr
-            abs_diff = np.abs(diff)
+        # A long, exclusively second-order query can use circular covariance.
+        # Mixed orders already need literal differences, so share that pass.
+        fast_second = None
+        if set(orders) == {2} and len(lag_indices) >= 64 and arr.dtype == np.float64:
+            fast_second = self._second_order_fft(arr, lag_indices)
+        if fast_second is not None:
+            sf_dict[2] = fast_second
+        else:
+            for idx, lag in enumerate(lag_indices):
+                diff = np.roll(arr, shift=-lag, axis=-1) - arr
+                abs_diff = np.abs(diff)
 
-            for p in orders:
-                sf_dict[p][idx] = float(np.mean(abs_diff**p))
+                for p in orders:
+                    sf_dict[p][idx] = float(np.mean(abs_diff**p))
 
         # Fit scaling exponents S_p(r) ~ r^(zeta_p) in inertial subrange
         # Typically between 3*dx and 0.2*L
@@ -99,6 +106,43 @@ class SpatialStructureFunctionAnalyzer:
             structure_functions=sf_dict,
             scaling_exponents=scaling_exponents,
         )
+
+
+    @staticmethod
+    def _second_order_fft(arr: np.ndarray, lags: np.ndarray) -> Optional[np.ndarray]:
+        """Evaluate long float64 S2 curves, retaining literal near-zero lags.
+
+        Center each row before finding the pooled circular covariance.
+        Subtraction of nearly equal covariances may lose relative accuracy;
+        re-evaluate those lags directly rather than clipping negative values.
+        Exceptional scales retain the original literal path.
+        """
+        if not np.all(np.isfinite(arr)) or arr.size == 0:
+            return None
+        with np.errstate(over="ignore", invalid="ignore"):
+            centered = arr - arr[:, :1]
+        if not np.all(np.isfinite(centered)):
+            return None
+        scale = float(np.max(np.abs(centered)))
+        if scale == 0.0:
+            return np.zeros(len(lags), dtype=np.float64)
+        info = np.finfo(np.float64)
+        if scale < np.sqrt(info.tiny) or scale > np.sqrt(info.max) / (4 * arr.size):
+            return None
+        centered -= np.mean(centered, axis=-1, keepdims=True)
+        n = arr.shape[-1]
+        spectrum = np.fft.rfft(centered, axis=-1)
+        power = np.sum(np.abs(spectrum) ** 2, axis=0)
+        covariance = np.fft.irfft(power, n=n) / arr.size
+        zero = float(covariance[0])
+        if not np.all(np.isfinite(covariance)) or zero <= 0.0:
+            return None
+        values = 2.0 * (zero - covariance[lags % n])
+        # Conservative cancellation guard, not a universal error bound.
+        for idx in np.flatnonzero(values <= 2e-4 * zero):
+            diff = np.roll(arr, shift=-int(lags[idx]), axis=-1) - arr
+            values[idx] = np.mean(np.abs(diff) ** 2)
+        return values
 
 
 class SpatialAutocorrelationAnalyzer:
