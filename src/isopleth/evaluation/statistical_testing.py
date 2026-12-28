@@ -168,6 +168,20 @@ class PairwiseEquivalenceTester:
         return is_equiv, p1, p2
 
 
+
+# Bound each temporary matrix by rows rather than by random draws: every
+# replicate is still reduced in the same order and the RNG stream is unchanged.
+_RESAMPLE_MAX_ELEMENTS = 262_144
+
+
+def _resample_rows(replicates: int, width: int):
+    if replicates < 0:
+        raise ValueError("negative dimensions are not allowed")
+    rows = max(1, _RESAMPLE_MAX_ELEMENTS // max(width, 1))
+    for start in range(0, replicates, rows):
+        yield start, min(replicates, start + rows)
+
+
 class BootstrapMetricEstimator:
     """Non-parametric percentile bootstrap confidence interval estimator."""
 
@@ -191,8 +205,14 @@ class BootstrapMetricEstimator:
             return 0.0, 0.0, 0.0
 
         sample_mean = float(np.mean(arr))
-        boot_indices = self.rng.integers(0, n, size=(self.num_resamples, n))
-        boot_means = np.mean(arr[boot_indices], axis=1)
+        if arr.ndim != 1:
+            boot_indices = self.rng.integers(0, n, size=(self.num_resamples, n))
+            boot_means = np.mean(arr[boot_indices], axis=1)
+        else:
+            boot_means = np.empty(self.num_resamples, dtype=np.float64)
+            for start, end in _resample_rows(self.num_resamples, n):
+                boot_indices = self.rng.integers(0, n, size=(end - start, n))
+                boot_means[start:end] = np.mean(arr[boot_indices], axis=1)
 
         alpha = 1.0 - confidence_level
         ci_lower = float(np.percentile(boot_means, 100.0 * (alpha / 2.0)))
@@ -225,9 +245,15 @@ class PermutationSignificanceTester:
         obs_stat = abs(float(np.mean(diff)))
 
         # Randomly flip signs under the exchangeability null hypothesis
-        signs = self.rng.choice([-1.0, 1.0], size=(self.num_permutations, n))
-        perm_stats = np.abs(np.mean(signs * diff[None, :], axis=1))
-
-        # Two-sided p-value
-        p_val = float(np.mean(perm_stats >= obs_stat))
+        if diff.ndim != 1 or n == 0 or self.num_permutations == 0:
+            signs = self.rng.choice([-1.0, 1.0], size=(self.num_permutations, n))
+            perm_stats = np.abs(np.mean(signs * diff[None, :], axis=1))
+            p_val = float(np.mean(perm_stats >= obs_stat))
+        else:
+            extreme = 0
+            for start, end in _resample_rows(self.num_permutations, n):
+                signs = self.rng.choice([-1.0, 1.0], size=(end - start, n))
+                perm_stats = np.abs(np.mean(signs * diff[None, :], axis=1))
+                extreme += int(np.count_nonzero(perm_stats >= obs_stat))
+            p_val = extreme / self.num_permutations
         return float(np.mean(diff)), p_val
