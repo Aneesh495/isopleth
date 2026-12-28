@@ -23,7 +23,7 @@ class DiagnosticsParsevalTests(unittest.TestCase):
         t=np.arange(n)*.01
         series=.01*t+np.sin(2*np.pi*3*np.arange(n)/n)
         result=ConservationDriftPowerSpectrum.analyze_drift_series(series)
-        detrended=series-np.polyfit(t,series,1)[0]*t
+        detrended=series-np.polyval(np.polyfit(t,series,1), t)
         self.assertAlmostEqual(float(result.power_spectral_density.sum()/n), float(np.mean(detrended**2)), places=12)
 
     def test_constant_baseline_is_not_oscillatory_drift(self):
