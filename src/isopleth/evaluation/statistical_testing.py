@@ -30,6 +30,29 @@ class MultiModelRankReport:
     pairwise_significant: Dict[Tuple[str, str], bool]
 
 
+def _ranked_friedman(arr: np.ndarray) -> tuple[np.ndarray, float, float]:
+    """Reuse average-tie ranks for the Friedman statistic.
+
+    The tie-corrected Friedman statistic equals (k-1) times the squared
+    centered column sums divided by the squared centered row ranks.
+    This cancels the common tie-correction factor algebraically, avoiding
+    a second sorting/ranking pass and subtraction of near-equal totals.
+    """
+    n, k = arr.shape
+    ranks = stats.rankdata(arr, axis=1)
+    if k < 3 or n < 2:
+        return ranks, 0.0, 1.0
+    centered = ranks - (k + 1) / 2.0
+    denominator = float(np.sum(centered * centered))
+    if denominator == 0.0:
+        # All models tie in each row, so Friedman is undefined. The
+        # uncentered formula can spuriously divide a rounded residual by 0.
+        return ranks, math.nan, math.nan
+    column_sums = np.sum(centered, axis=0)
+    statistic = float((k - 1) * np.sum(column_sums * column_sums) / denominator)
+    return ranks, statistic, float(stats.chi2.sf(statistic, k - 1))
+
+
 class MultiModelStatisticalRanker:
     """Computes Friedman test and pairwise post-hoc tests across model test seeds."""
 
@@ -50,28 +73,18 @@ class MultiModelStatisticalRanker:
             MultiModelRankReport detailing rankings, Friedman p-value, and pairwise tests.
         """
         arr = np.asarray(error_matrix, dtype=np.float64)
-        n_seeds, k_models = arr.shape
+        _, k_models = arr.shape
         if not np.all(np.isfinite(arr)):
             raise ValueError("model errors must all be finite")
 
         if len(model_names) != k_models:
             raise ValueError(f"model_names length {len(model_names)} must match columns {k_models}")
 
-        # Compute ranks per seed (1 = lowest error / best model)
-        ranks = np.zeros_like(arr)
-        for i in range(n_seeds):
-            ranks[i] = stats.rankdata(arr[i])
+        # One shared rank matrix serves both reporting and the omnibus test.
+        ranks, f_stat, f_p = _ranked_friedman(arr)
 
         avg_ranks = np.mean(ranks, axis=0)
         rank_dict = {name: float(avg_ranks[j]) for j, name in enumerate(model_names)}
-
-        # Friedman test across model columns
-        if k_models >= 3 and n_seeds >= 2:
-            res_f = stats.friedmanchisquare(*[arr[:, col] for col in range(k_models)])
-            f_stat = float(res_f.statistic)
-            f_p = float(res_f.pvalue)
-        else:
-            f_stat, f_p = 0.0, 1.0
 
         is_global_sig = f_p < alpha
 
