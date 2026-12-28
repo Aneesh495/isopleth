@@ -176,27 +176,31 @@ class ConservationDriftPowerSpectrum:
     ) -> DriftPowerSpectrumMetrics:
         """Decompose conservation drift into secular trend vs oscillatory resonance."""
         series = np.asarray(mass_drift_series, dtype=np.float64)
+        if series.ndim != 1 or series.size == 0 or not np.all(np.isfinite(series)):
+            raise ValueError("drift series must be nonempty, one-dimensional and finite")
+        if not math.isfinite(dt) or dt <= 0:
+            raise ValueError("dt must be positive and finite")
         n_steps = len(series)
         times = np.arange(n_steps) * dt
 
-        # 1. Fit linear secular drift rate: drift(t) ~ secular_rate * t
-        if n_steps > 2:
-            secular_rate, _ = np.polyfit(times, series, deg=1)
-        else:
-            secular_rate = 0.0
-
-        # 2. Detrend series to isolate periodic fluctuations
-        detrended = series - secular_rate * times
+        # Center the regression in both coordinates: the spectrum represents
+        # departures from the entire fitted line, not the original DC level.
+        centered_time = times - np.mean(times)
+        centered_series = series - np.mean(series)
+        secular_rate = (float(np.dot(centered_time, centered_series) /
+                              np.dot(centered_time, centered_time))
+                        if n_steps > 1 else 0.0)
+        detrended = centered_series - secular_rate * centered_time
         freqs = np.fft.rfftfreq(n_steps, d=dt)
         psd = real_fft_power(detrended) * n_steps
 
-        # Skip zero frequency (DC component)
-        if len(psd) > 1:
+        # No non-DC energy means there is no resonance to report.
+        if len(psd) > 1 and np.any(psd[1:] > 0):
             peak_idx = int(np.argmax(psd[1:])) + 1
             peak_freq = float(freqs[peak_idx])
             oscillatory_var = float(np.var(detrended))
-            total_var = float(np.var(series) + 1e-15)
-            osc_fraction = min(1.0, oscillatory_var / total_var)
+            total_var = float(np.var(series))
+            osc_fraction = min(1.0, oscillatory_var / total_var) if total_var > 0 else 0.0
         else:
             peak_freq = 0.0
             osc_fraction = 0.0

@@ -49,3 +49,8 @@ class DiagnosticsParsevalTests(unittest.TestCase):
         b = ConservationDriftPowerSpectrum.analyze_drift_series(signal + 100., .125)
         np.testing.assert_allclose(a.power_spectral_density, b.power_spectral_density, atol=1e-11)
         self.assertAlmostEqual(a.oscillatory_drift_fraction, b.oscillatory_drift_fraction, places=12)
+
+    def test_invalid_drift_input_is_rejected(self):
+        for series, dt in (([], .1), ([[1., 2.]], .1), ([np.nan], .1), ([1., 2.], 0.), ([1., 2.], np.inf)):
+            with self.assertRaises(ValueError):
+                ConservationDriftPowerSpectrum.analyze_drift_series(series, dt)
