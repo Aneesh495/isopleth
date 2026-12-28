@@ -49,8 +49,16 @@ class TrajectoryEvaluator:
     """Evaluates predicted physical trajectories against ground truth references."""
 
     @staticmethod
+    def _require_matching_fields(pred: torch.Tensor, target: torch.Tensor) -> None:
+        if pred.shape != target.shape:
+            raise ValueError("Prediction and target field shapes must match")
+        if pred.numel() == 0:
+            raise ValueError("Cannot evaluate an empty field")
+
+    @staticmethod
     def compute_spatial_metrics(pred: torch.Tensor, target: torch.Tensor) -> Tuple[float, float, float]:
         """Compute relative L2, MAE L1, and Linf."""
+        TrajectoryEvaluator._require_matching_fields(pred, target)
         diff = pred - target
         norm_diff = torch.norm(diff)
         norm_target = torch.norm(target)
@@ -62,6 +70,9 @@ class TrajectoryEvaluator:
     @staticmethod
     def compute_spectral_metrics(pred: torch.Tensor, target: torch.Tensor) -> Tuple[float, float]:
         """Compute power spectral L1 difference and mean phase angle error."""
+        TrajectoryEvaluator._require_matching_fields(pred, target)
+        if pred.ndim < 1:
+            raise ValueError("Spectral metrics need a spatial dimension")
         # 1D or 2D FFT
         if pred.ndim == 1 or pred.ndim == 2:
             fft_p = torch.fft.rfft(pred, dim=-1)
@@ -122,7 +133,13 @@ class TrajectoryEvaluator:
         completed_steps: int = 50,
     ) -> EvaluationMetrics:
         """Run full evaluation suite over trajectory."""
+        if pred_trajectory.ndim < 2 or target_trajectory.ndim < 2:
+            raise ValueError("Rollout metrics need time and spatial dimensions")
+        if pred_trajectory.shape[1:] != target_trajectory.shape[1:]:
+            raise ValueError("Prediction and target field shapes must match")
         T = min(pred_trajectory.shape[0], target_trajectory.shape[0])
+        if T == 0:
+            raise ValueError("Cannot evaluate an empty trajectory")
         pred_valid = pred_trajectory[:T]
         target_valid = target_trajectory[:T]
 
