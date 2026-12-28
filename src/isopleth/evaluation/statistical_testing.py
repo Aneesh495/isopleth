@@ -127,6 +127,21 @@ class MultiModelStatisticalRanker:
         )
 
 
+
+def _paired_difference(a: Sequence[float], b: Sequence[float], minimum: int) -> np.ndarray:
+    left = np.asarray(a, dtype=np.float64)
+    right = np.asarray(b, dtype=np.float64)
+    if left.ndim != 1 or right.ndim != 1 or left.shape != right.shape or left.size < minimum:
+        raise ValueError(f"paired samples must be matching one-dimensional vectors of at least {minimum} observations")
+    if not np.all(np.isfinite(left)) or not np.all(np.isfinite(right)):
+        raise ValueError("paired samples must be finite")
+    with np.errstate(over="ignore", invalid="ignore"):
+        difference = left - right
+    if not np.all(np.isfinite(difference)):
+        raise ValueError("paired differences must be finite")
+    return difference
+
+
 class PairwiseEquivalenceTester:
     """Conducts Two One-Sided Tests (TOST) for statistical model equivalence.
 
@@ -146,9 +161,7 @@ class PairwiseEquivalenceTester:
         Returns:
             Tuple of (is_equivalent, p_value_lower, p_value_upper).
         """
-        arr_a = np.asarray(errors_a, dtype=np.float64)
-        arr_b = np.asarray(errors_b, dtype=np.float64)
-        diff = arr_a - arr_b
+        diff = _paired_difference(errors_a, errors_b, 2)
         n = len(diff)
 
         mean_diff = float(np.mean(diff))
@@ -157,7 +170,7 @@ class PairwiseEquivalenceTester:
 
         # One-sided test 1: H01: mean_diff <= -delta  vs  H11: mean_diff > -delta
         t1 = (mean_diff - (-equivalence_margin)) / se
-        p1 = float(1.0 - stats.t.cdf(t1, df=n - 1))
+        p1 = float(stats.t.sf(t1, df=n - 1))
 
         # One-sided test 2: H02: mean_diff >= delta   vs  H12: mean_diff < delta
         t2 = (mean_diff - equivalence_margin) / se
@@ -238,9 +251,7 @@ class PermutationSignificanceTester:
         Returns:
             Tuple of (observed_mean_difference, two_sided_p_value).
         """
-        diff = np.asarray(errors_model_a, dtype=np.float64) - np.asarray(
-            errors_model_b, dtype=np.float64
-        )
+        diff = _paired_difference(errors_model_a, errors_model_b, 1)
         n = len(diff)
         obs_stat = abs(float(np.mean(diff)))
 
