@@ -109,3 +109,36 @@ def test_second_order_fft_reduces_literal_work_without_hiding_periodic_zeros(mon
     calls.clear()
     analyzer.compute_structure_functions_1d(torch.tensor(rows, dtype=torch.float32), orders=(2,))
     assert len(calls) == n // 2
+
+
+def test_second_order_fft_native_workload():
+    # Timing is diagnostic only; exact complete-curve equivalence is the gate.
+    import statistics
+    import time
+
+    rng = np.random.default_rng(55)
+    analyzer = SpatialStructureFunctionAnalyzer()
+    for kind, rows in (
+        ("random", rng.normal(size=(2, 4096))),
+        ("repeated", np.tile(np.arange(8, dtype=np.float64), 512)[None, :]),
+        ("small", rng.normal(size=(2, 32))),
+    ):
+        def literal():
+            lags = np.arange(1, rows.shape[-1] // 2 + 1)
+            return np.array([np.mean(np.abs(np.roll(rows, -k, axis=-1) - rows)**2)
+                             for k in lags])
+
+        def optimized():
+            return analyzer.compute_structure_functions_1d(rows, orders=(2,)).structure_functions[2]
+
+        np.testing.assert_allclose(optimized(), literal(), rtol=1e-10, atol=0.0)
+        elapsed = [[], []]
+        for rep in range(4):
+            funcs = (literal, optimized)
+            for idx in ((0, 1) if rep % 2 == 0 else (1, 0)):
+                start = time.perf_counter()
+                funcs[idx]()
+                elapsed[idx].append((time.perf_counter() - start) * 1000)
+        print(f"S2 native {kind} n={rows.shape[-1]} "
+              f"literal_ms={statistics.median(elapsed[0]):.3f} "
+              f"guarded_ms={statistics.median(elapsed[1]):.3f}")
