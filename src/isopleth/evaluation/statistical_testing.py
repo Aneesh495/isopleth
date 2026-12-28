@@ -45,7 +45,8 @@ def _ranked_friedman(arr: np.ndarray) -> tuple[np.ndarray, float, float]:
     centered = ranks - (k + 1) / 2.0
     denominator = float(np.sum(centered * centered))
     if denominator == 0.0:
-        # Every model is tied in every row; Friedman is undefined.
+        # All models tie in each row, so Friedman is undefined. The
+        # uncentered formula can spuriously divide a rounded residual by 0.
         return ranks, math.nan, math.nan
     column_sums = np.sum(centered, axis=0)
     statistic = float((k - 1) * np.sum(column_sums * column_sums) / denominator)

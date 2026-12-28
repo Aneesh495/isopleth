@@ -1,10 +1,12 @@
 """Independent complete-data Friedman tie-correction and paired rank-phase timing."""
 import unittest
+import math
 import warnings
 from statistics import median
 from time import perf_counter
 import numpy as np
 from scipy import stats
+from fractions import Fraction
 from isopleth.evaluation.statistical_testing import _ranked_friedman
 
 
@@ -14,6 +16,18 @@ def legacy(arr):
         warnings.simplefilter("ignore", RuntimeWarning)
         f = stats.friedmanchisquare(*arr.T)
     return ranks, float(f.statistic), float(f.pvalue)
+
+
+def exact_centered(arr):
+    # Literal pair counts, not rankdata, yield twice each average rank.
+    n,k=arr.shape
+    rows=[[2*sum(v<w for v in row)+sum(v==w for v in row)+1-(k+1)
+           for w in row] for row in arr]
+    d=sum(v*v for row in rows for v in row)
+    if not d:
+        return math.nan
+    column=[sum(row[j] for row in rows) for j in range(k)]
+    return float(Fraction((k-1)*sum(v*v for v in column),d))
 
 
 class SharedFriedmanRanks(unittest.TestCase):
@@ -26,7 +40,22 @@ class SharedFriedmanRanks(unittest.TestCase):
                     ranks, f, p = _ranked_friedman(arr)
                     ref, rf, rp = legacy(arr)
                     np.testing.assert_array_equal(ranks, ref)
-                    np.testing.assert_allclose([f, p], [rf, rp], rtol=1e-12, atol=1e-12, equal_nan=True)
+                    reference = exact_centered(arr)
+                    if math.isnan(reference):
+                        # SciPy's uncentered subtraction can yield infinity
+                        # rather than NaN when every within-row rank is tied.
+                        self.assertTrue(math.isnan(f) and math.isnan(p))
+                    else:
+                        np.testing.assert_allclose([f,p], [reference,stats.chi2.sf(reference,k-1)],
+                                                   rtol=1e-14,atol=1e-14)
+                        np.testing.assert_allclose([f,p],[rf,rp],rtol=1e-10,atol=1e-10)
+
+    def test_all_tied_models_are_not_significant(self):
+        from isopleth.evaluation.statistical_testing import MultiModelStatisticalRanker
+        report=MultiModelStatisticalRanker.rank_models(np.ones((33,12)),[str(i) for i in range(12)])
+        self.assertTrue(math.isnan(report.friedman_statistic))
+        self.assertTrue(math.isnan(report.friedman_p_value))
+        self.assertFalse(report.is_globally_significant)
 
     def test_rank_and_omnibus_phase_paired_workload(self):
         rng = np.random.default_rng(143527)
@@ -39,5 +68,10 @@ class SharedFriedmanRanks(unittest.TestCase):
                 results[fast] = (_ranked_friedman if fast else legacy)(arr)
                 timings[fast].append((perf_counter() - start) * 1000)
             np.testing.assert_array_equal(results[True][0], results[False][0])
-            np.testing.assert_allclose(results[True][1:], results[False][1:], rtol=1e-12, atol=1e-12)
+            # The old formula subtracts O(n*k) terms, with cancellation.
+            # Check the centered result against a literal exact rational
+            # oracle outside the timed phases, and bound the legacy difference.
+            ref=exact_centered(arr)
+            np.testing.assert_allclose(results[True][1:], [ref,stats.chi2.sf(ref,11)],rtol=1e-14,atol=1e-14)
+            np.testing.assert_allclose(results[True][1:], results[False][1:], rtol=1e-10, atol=1e-10)
         print(f"Friedman rank+omnibus 4096x12 separate={median(timings[False]):.3f}ms shared={median(timings[True]):.3f}ms (excludes unchanged Wilcoxon tests)")
