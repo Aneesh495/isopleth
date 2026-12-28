@@ -25,3 +25,27 @@ class DiagnosticsParsevalTests(unittest.TestCase):
         result=ConservationDriftPowerSpectrum.analyze_drift_series(series)
         detrended=series-np.polyfit(t,series,1)[0]*t
         self.assertAlmostEqual(float(result.power_spectral_density.sum()/n), float(np.mean(detrended**2)), places=12)
+
+    def test_constant_baseline_is_not_oscillatory_drift(self):
+        result = ConservationDriftPowerSpectrum.analyze_drift_series(np.full(9, 7.0), dt=.25)
+        np.testing.assert_array_equal(result.power_spectral_density, np.zeros(5))
+        self.assertEqual(result.peak_resonance_frequency, 0.0)
+        self.assertEqual(result.oscillatory_drift_fraction, 0.0)
+
+    def test_linear_fit_removes_intercept_and_two_point_trend(self):
+        t = np.arange(8) * .25
+        result = ConservationDriftPowerSpectrum.analyze_drift_series(7 + 2*t, dt=.25)
+        self.assertAlmostEqual(result.secular_drift_rate, 2.)
+        np.testing.assert_allclose(result.power_spectral_density, 0., atol=1e-28)
+        self.assertEqual(result.peak_resonance_frequency, 0.)
+        two = ConservationDriftPowerSpectrum.analyze_drift_series([7., 9.], dt=.25)
+        self.assertEqual(two.secular_drift_rate, 8.)
+        np.testing.assert_array_equal(two.power_spectral_density, [0., 0.])
+
+    def test_drift_psd_is_invariant_to_additive_offset(self):
+        t = np.arange(17) * .125
+        signal = 2*t + np.sin(2*np.pi*3*np.arange(17)/17)
+        a = ConservationDriftPowerSpectrum.analyze_drift_series(signal, .125)
+        b = ConservationDriftPowerSpectrum.analyze_drift_series(signal + 100., .125)
+        np.testing.assert_allclose(a.power_spectral_density, b.power_spectral_density, atol=1e-11)
+        self.assertAlmostEqual(a.oscillatory_drift_fraction, b.oscillatory_drift_fraction, places=12)
