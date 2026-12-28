@@ -28,10 +28,24 @@ class ConformalTrajectoryCalibrator:
     """Computes conformal uncertainty intervals on held-out calibration trajectories."""
 
     def __init__(self, target_coverage: float = 0.90, eps: float = 1e-4) -> None:
+        if not math.isfinite(target_coverage) or not 0 < target_coverage < 1:
+            raise ValueError("Target coverage must be strictly between zero and one")
+        if not math.isfinite(eps) or eps <= 0:
+            raise ValueError("Calibration epsilon must be finite and positive")
         self.target_coverage = target_coverage
         self.eps = eps
         self.conformal_quantile: Optional[float] = None
         self._n_calibration_samples = 0
+
+    def _validated_std(self, pred, truth=None):
+        mean, variance = pred.mean_trajectory, pred.variance_trajectory
+        if (mean.shape != variance.shape or mean.numel() == 0 or
+                not bool(torch.isfinite(mean).all().item()) or
+                not bool((torch.isfinite(variance) & (variance >= 0)).all().item())):
+            raise ValueError("Calibration requires matching finite trajectories and nonnegative variances")
+        if truth is not None and (truth.shape != mean.shape or not bool(torch.isfinite(truth).all().item())):
+            raise ValueError("Calibration truth must match the finite trajectory shape")
+        return torch.sqrt(torch.clamp(variance, min=1e-8)) + self.eps
 
     def fit_calibration_scores(
         self,
@@ -48,22 +62,24 @@ class ConformalTrajectoryCalibrator:
         if not ensemble_predictions:
             raise ValueError("At least one calibration pair is required")
 
+        index = math.ceil((len(ensemble_predictions) + 1) * self.target_coverage) - 1
+        if index >= len(ensemble_predictions):
+            raise ValueError("Calibration sample cannot support the requested finite conformal quantile")
         scores: List[float] = []
         for pred, truth in zip(ensemble_predictions, ground_truth_trajectories):
             mean = pred.mean_trajectory
-            std = torch.sqrt(torch.clamp(pred.variance_trajectory, min=1e-8)) + self.eps
+            std = self._validated_std(pred, truth)
 
             # Standardized residual: [T+1, ...]
             residual = torch.abs(truth - mean) / std
             s_i = float(torch.max(residual).item())
+            if not math.isfinite(s_i):
+                raise ValueError("Calibration score is not finite")
             scores.append(s_i)
 
         scores_arr = np.sort(np.array(scores))
         N = len(scores_arr)
-        # 1 - alpha conformal index: ceil((N + 1) * (1 - alpha)) / N
-        alpha = 1.0 - self.target_coverage
-        index = int(math.ceil((N + 1) * (1.0 - alpha))) - 1
-        index = min(max(0, index), N - 1)
+        # The finite order statistic was validated before any update.
         self.conformal_quantile = float(scores_arr[index])
         self._n_calibration_samples = N
         return self.conformal_quantile
@@ -77,7 +93,7 @@ class ConformalTrajectoryCalibrator:
             raise RuntimeError("Calibrator has not been fitted on calibration partition yet")
 
         mean = pred.mean_trajectory
-        std = torch.sqrt(torch.clamp(pred.variance_trajectory, min=1e-8)) + self.eps
+        std = self._validated_std(pred)
         half_width = self.conformal_quantile * std
 
         lower = mean - half_width
@@ -103,6 +119,7 @@ class ConformalTrajectoryCalibrator:
         total_width = 0.0
 
         for pred, truth in zip(test_predictions, test_ground_truth, strict=True):
+            self._validated_std(pred, truth)
             lower, upper = self.predict_intervals(pred)
             # Trajectory is covered if lower <= truth <= upper everywhere
             is_covered = bool(torch.all((truth >= lower - 1e-6) & (truth <= upper + 1e-6)).item())
