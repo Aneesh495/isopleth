@@ -19,7 +19,7 @@ jobs:
       - name: Install pinned scientific CPU dependencies
         run: |
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.14.1'
-          python -m pip install 'numpy==2.5.3' 'scipy==1.18.1' 'h5py==3.16.0'
+          python -m pip install 'numpy==2.5.3' 'scipy==1.18.1' 'h5py==3.16.0' 'pytest==8.4.2'
       - name: Check exact moments and real PyTorch trajectory normalization
         run: |
           PYTHONPATH=src python -m unittest discover -s tests -p 'test_radial_energy.py' -v
@@ -36,3 +36,5 @@ jobs:
           PYTHONPATH=src python -m unittest discover -s tests -p "test_storage_precision_hdf5.py" -v
           PYTHONPATH=src python -m unittest discover -s tests -p "test_effective_fd_steps.py" -v
           PYTHONPATH=src python -m unittest discover -s tests -p "test_direct_observation_support.py" -v
+      - name: Verify guarded periodic structure functions and native timings
+        run: PYTHONPATH=src python -m pytest -q -s tests/test_spectral_analysis.py
