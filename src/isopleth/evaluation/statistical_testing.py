@@ -161,20 +161,35 @@ class PairwiseEquivalenceTester:
         Returns:
             Tuple of (is_equivalent, p_value_lower, p_value_upper).
         """
+        if not math.isfinite(equivalence_margin) or equivalence_margin <= 0:
+            raise ValueError("equivalence margin must be finite and positive")
+        if not math.isfinite(alpha) or not 0 < alpha < 1:
+            raise ValueError("alpha must be strictly between zero and one")
         diff = _paired_difference(errors_a, errors_b, 2)
         n = len(diff)
 
-        mean_diff = float(np.mean(diff))
-        std_diff = float(np.std(diff, ddof=1)) + 1e-15
-        se = std_diff / math.sqrt(n)
+        # T statistics are dimensionless. Normalize both the differences and
+        # margin before squaring, so changing units cannot add artificial
+        # noise or overflow/underflow the variance.
+        scale = max(float(np.max(np.abs(diff))), equivalence_margin)
+        scaled = diff / scale
+        margin = equivalence_margin / scale
+        mean_diff = float(np.mean(scaled))
+        se = float(np.std(scaled, ddof=1)) / math.sqrt(n)
+        if np.all(diff == diff[0]):
+            # A constant sample has zero standard error. Use the limiting
+            # one-sided tail, with p=1/2 exactly on the null boundary.
+            mean_diff = float(diff[0])
+            margin = equivalence_margin
+            se = 0.0
 
-        # One-sided test 1: H01: mean_diff <= -delta  vs  H11: mean_diff > -delta
-        t1 = (mean_diff - (-equivalence_margin)) / se
-        p1 = float(stats.t.sf(t1, df=n - 1))
-
-        # One-sided test 2: H02: mean_diff >= delta   vs  H12: mean_diff < delta
-        t2 = (mean_diff - equivalence_margin) / se
-        p2 = float(stats.t.cdf(t2, df=n - 1))
+        if se == 0.0:
+            p1 = 0.0 if mean_diff > -margin else (1.0 if mean_diff < -margin else 0.5)
+            p2 = 0.0 if mean_diff < margin else (1.0 if mean_diff > margin else 0.5)
+        else:
+            # H01: mean <= -margin; H02: mean >= +margin.
+            p1 = float(stats.t.sf((mean_diff + margin) / se, df=n - 1))
+            p2 = float(stats.t.cdf((mean_diff - margin) / se, df=n - 1))
 
         # Both one-sided null hypotheses must be rejected at level alpha
         is_equiv = (p1 < alpha) and (p2 < alpha)
