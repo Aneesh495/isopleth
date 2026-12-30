@@ -45,6 +45,37 @@ class EvaluationMetrics:
             "blowup_event": float(self.blowup_event),
         }
 
+
+def _weighted_product(*values: float) -> float:
+    """Combine finite factors without intermediate underflow or overflow."""
+    if not all(math.isfinite(value) for value in values):
+        return math.prod(values)
+    if any(value == 0.0 for value in values):
+        return 0.0
+    mantissa, exponent = 1.0, 0
+    for value in values:
+        part, power = math.frexp(value)
+        mantissa *= part
+        exponent += power
+    try:
+        return math.ldexp(mantissa, exponent)
+    except OverflowError:
+        return math.copysign(math.inf, mantissa)
+
+
+def _weighted_field_sum(field: torch.Tensor, weights: Tuple[float, ...]) -> float:
+    total = float(torch.sum(field).item())
+    if math.isfinite(total):
+        return _weighted_product(total, *weights)
+    # A finite field can overflow before its physical cell measures are
+    # applied. Rescale only this exceptional reduction.
+    scale = float(field.abs().max().item())
+    if not math.isfinite(scale) or scale == 0.0:
+        return _weighted_product(total, *weights)
+    normalized_total = float(torch.sum(field / scale).item())
+    return _weighted_product(normalized_total, scale, *weights)
+
+
 class TrajectoryEvaluator:
     """Evaluates predicted physical trajectories against ground truth references."""
 
@@ -121,23 +152,40 @@ class TrajectoryEvaluator:
         cell_measures: Tuple[float, ...],
     ) -> Tuple[float, float]:
         """Compute relative mass balance residual and maximum trajectory mass deviation."""
-        # Trajectory shape: [T+1, ...]
-        if len(cell_measures) == 1:
-            dx = cell_measures[0]
-            m0 = float(torch.sum(init_state).item()) * dx
-            mass_t = [float(torch.sum(step).item()) * dx for step in pred_trajectory]
-        else:
-            dx, dy = cell_measures[0], cell_measures[1]
-            dA = dx * dy
-            # If multi-channel, use channel 0 (depth or primary mass)
-            chan0_init = init_state[0] if init_state.ndim >= 3 else init_state
-            m0 = float(torch.sum(chan0_init).item()) * dA
-            mass_t = []
-            for step in pred_trajectory:
-                s0 = step[0] if step.ndim >= 3 else step
-                mass_t.append(float(torch.sum(s0).item()) * dA)
+        # Trajectory shape: [T+1, ...]. Keep the established channel-zero
+        # convention for multi-channel 2D fields.
+        if not cell_measures:
+            raise ValueError("Conservation metrics need cell measures")
+        weights = (cell_measures[0],) if len(cell_measures) == 1 else tuple(cell_measures[:2])
 
-        deviations = [abs(m - m0) for m in mass_t]
+        def primary(field: torch.Tensor) -> torch.Tensor:
+            if len(weights) == 2 and field.ndim >= 3:
+                field = field[0]
+            if field.is_complex():
+                raise ValueError("Conservation metrics require real fields")
+            return field.to(torch.float64)
+
+        initial = primary(init_state)
+        m0 = _weighted_field_sum(initial, weights)
+        deviations = []
+        for step in pred_trajectory:
+            field = primary(step)
+            TrajectoryEvaluator._require_matching_fields(field, initial)
+            delta = field - initial
+            if bool(torch.isfinite(delta).all().item()):
+                # Integrate the change itself: subtracting two rounded
+                # totals can hide a small but represented cellwise drift.
+                change = _weighted_field_sum(delta, weights)
+            elif bool(torch.isfinite(field).all().item()) and bool(torch.isfinite(initial).all().item()):
+                scale = max(float(field.abs().max().item()), float(initial.abs().max().item()))
+                scaled = torch.where(torch.isfinite(delta), delta / scale,
+                                     field / scale - initial / scale)
+                change = _weighted_field_sum(scaled, (scale, *weights))
+            else:
+                # Preserve the nonfinite diagnostic rather than presenting
+                # an invalid field as conserved.
+                change = _weighted_field_sum(field, weights) - m0
+            deviations.append(abs(change))
         max_dev = max(deviations)
         denom = max(1.0, abs(m0))
         rel_residual = max_dev / denom
