@@ -252,8 +252,14 @@ class BootstrapMetricEstimator:
                 boot_means[start:end] = np.mean(arr[boot_indices], axis=1)
 
         alpha = 1.0 - confidence_level
-        ci_lower = float(np.percentile(boot_means, 100.0 * (alpha / 2.0)))
-        ci_upper = float(np.percentile(boot_means, 100.0 * (1.0 - alpha / 2.0)))
+        # Both endpoints use the same resamples and private scratch array.
+        # Select their ranks together, without copying an otherwise dead array.
+        lower, upper = np.percentile(
+            boot_means, [100.0 * (alpha / 2.0), 100.0 * (1.0 - alpha / 2.0)],
+            overwrite_input=True,
+        )
+        ci_lower = float(lower)
+        ci_upper = float(upper)
 
         return sample_mean * scale, ci_lower * scale, ci_upper * scale
 

@@ -90,3 +90,46 @@ class BoundedResamplingTests(unittest.TestCase):
         self.assertTrue(np.isfinite(observed).all())
         np.testing.assert_allclose(observed / limit, expected, rtol=2e-15, atol=2e-15)
         self.assertEqual(actual.rng.bit_generator.state, baseline.rng.bit_generator.state)
+
+
+    def test_joint_bootstrap_endpoints_match_separate_calls_bit_for_bit(self) -> None:
+        from isopleth.evaluation import statistical_testing as module
+        for n in (1, 7, 33, 257):
+            for draws in (1, 13, 257, 1025):
+                for confidence in (0.5, 0.9, 0.95, 0.99):
+                    arr = np.random.default_rng(n).normal(size=n)
+                    if n == 33:
+                        arr = np.rint(arr * 2) / 2  # rank ties
+                    expected_rng = np.random.default_rng(271)
+                    indexes = expected_rng.integers(0, n, size=(draws, n))
+                    means = np.mean(arr[indexes], axis=1)
+                    alpha = 1.0 - confidence
+                    expected = np.asarray([
+                        float(np.mean(arr)),
+                        float(np.percentile(means, 100.0 * (alpha / 2.0))),
+                        float(np.percentile(means, 100.0 * (1.0 - alpha / 2.0))),
+                    ])
+                    actual = BootstrapMetricEstimator(draws, 271)
+                    with mock.patch.object(module.np, "percentile", wraps=np.percentile) as percentile:
+                        result = np.asarray(actual.estimate_mean_ci(arr, confidence))
+                    np.testing.assert_array_equal(result.view(np.uint64), expected.view(np.uint64))
+                    self.assertEqual(percentile.call_count, 1)
+                    self.assertTrue(percentile.call_args.kwargs["overwrite_input"])
+                    self.assertEqual(actual.rng.bit_generator.state, expected_rng.bit_generator.state)
+
+    def test_joint_percentile_scratch_memory(self) -> None:
+        import tracemalloc
+        data = np.random.default_rng(81).normal(size=262144)
+        qs = [2.5, 97.5]
+        tracemalloc.start()
+        old = np.asarray([np.percentile(data, q) for q in qs])
+        old_peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        scratch = data.copy()
+        tracemalloc.start()
+        new = np.percentile(scratch, qs, overwrite_input=True)
+        new_peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        np.testing.assert_array_equal(old.view(np.uint64), new.view(np.uint64))
+        print(f"JOINT ENDPOINTS: two scalar calls -> one private-array call; "
+              f"native selection peak traced bytes {old_peak} -> {new_peak}")
