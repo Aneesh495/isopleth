@@ -124,18 +124,24 @@ class TrajectoryEvaluator:
         TrajectoryEvaluator._require_matching_fields(pred, target)
         if pred.ndim < 1:
             raise ValueError("Spectral metrics need a spatial dimension")
-        # 1D or 2D FFT
-        if pred.ndim == 1 or pred.ndim == 2:
-            fft_p = torch.fft.rfft(pred, dim=-1)
-            fft_t = torch.fft.rfft(target, dim=-1)
-        else:
-            fft_p = torch.fft.rfft2(pred, dim=(-2, -1))
-            fft_t = torch.fft.rfft2(target, dim=(-2, -1))
-
-        # Magnitude power spectrum difference
-        mag_p = torch.abs(fft_p)
-        mag_t = torch.abs(fft_t)
-        spec_l1 = float(torch.mean(torch.abs(mag_p - mag_t)).item())
+        # Preserve the established transform axes and ordinary arithmetic.
+        # Finite fields can nevertheless overflow their unnormalized Fourier
+        # coefficients, magnitudes or mean in the source dtype.
+        transform = (lambda value: torch.fft.rfft(value, dim=-1)) if pred.ndim <= 2 else (
+            lambda value: torch.fft.rfft2(value, dim=(-2, -1))
+        )
+        fft_p, fft_t = transform(pred), transform(target)
+        spec_l1 = float(torch.mean(torch.abs(torch.abs(fft_p) - torch.abs(fft_t))).item())
+        if not math.isfinite(spec_l1):
+            if pred.is_floating_point() and target.is_floating_point() and bool(
+                torch.isfinite(pred).all().item() and torch.isfinite(target).all().item()
+            ):
+                p, t = pred.to(torch.float64), target.to(torch.float64)
+                scale = max(float(p.abs().max().item()), float(t.abs().max().item()))
+                if scale > 0.0:
+                    fft_p, fft_t = transform(p / scale), transform(t / scale)
+                    normalized = float(torch.mean(torch.abs(torch.abs(fft_p) - torch.abs(fft_t))).item())
+                    spec_l1 = normalized * scale
 
         # Phase angle error: angle(fft_p) - angle(fft_t)
         angle_p = torch.angle(fft_p)
