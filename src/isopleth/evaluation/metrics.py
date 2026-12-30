@@ -59,6 +59,26 @@ class TrajectoryEvaluator:
     def compute_spatial_metrics(pred: torch.Tensor, target: torch.Tensor) -> Tuple[float, float, float]:
         """Compute relative L2, MAE L1, and Linf."""
         TrajectoryEvaluator._require_matching_fields(pred, target)
+        if pred.is_floating_point() and target.is_floating_point():
+            p, t = pred.to(torch.float64), target.to(torch.float64)
+            scale = float(torch.maximum(p.abs().max(), t.abs().max()).item())
+            if math.isfinite(scale):
+                if scale == 0.0:
+                    return 0.0, 0.0, 0.0
+                diff = p - t
+                # Subtract before scaling where the represented difference is
+                # finite; otherwise subtract the normalized operands.
+                scaled_diff = torch.where(torch.isfinite(diff), diff / scale,
+                                          p / scale - t / scale)
+                nd = float(torch.linalg.vector_norm(scaled_diff).item())
+                nt = float(torch.linalg.vector_norm(t / scale).item())
+                if scale < 1.0:
+                    relative = (nd * scale) / (nt * scale + 1e-12)
+                else:
+                    relative = nd / (nt + 1e-12 / scale)
+                return (relative, float(scaled_diff.abs().mean().item()) * scale,
+                        float(scaled_diff.abs().max().item()) * scale)
+        # Preserve the existing handling of non-real or nonfinite fields.
         diff = pred - target
         norm_diff = torch.norm(diff)
         norm_target = torch.norm(target)
