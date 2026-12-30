@@ -48,3 +48,35 @@ class TrajectoryShapeContract(unittest.TestCase):
         self.assertEqual(rel, 1.0)
         self.assertAlmostEqual(mean / 1.6e308, 1.0, places=12)
         self.assertEqual(maximum, 1.6e308)
+
+    def test_conservation_retains_small_representable_drift(self):
+        init = torch.tensor([1e16, 1.0], dtype=torch.float64)
+        trajectory = torch.tensor([[1e16, 2.0], [1e16, 0.0]], dtype=torch.float64)
+        relative, maximum = TrajectoryEvaluator.compute_conservation_metrics(
+            trajectory, init, (1.0,))
+        self.assertEqual(maximum, 1.0)
+        self.assertAlmostEqual(relative / 1e-16, 1.0, places=12)
+
+    def test_conservation_is_scale_safe_for_synthetic_cell_measures(self):
+        init = torch.tensor([1.6e308, 1.6e308], dtype=torch.float64)
+        trajectory = torch.tensor([[1.2e308, 1.6e308]], dtype=torch.float64)
+        relative, maximum = TrajectoryEvaluator.compute_conservation_metrics(
+            trajectory, init, (1e-308,))
+        self.assertAlmostEqual(maximum / 0.4, 1.0, places=12)
+        self.assertAlmostEqual(relative / 0.125, 1.0, places=12)
+
+        init = torch.tensor([-1.6e308], dtype=torch.float64)
+        trajectory = torch.tensor([[1.6e308]], dtype=torch.float64)
+        relative, maximum = TrajectoryEvaluator.compute_conservation_metrics(
+            trajectory, init, (1e-308,))
+        self.assertAlmostEqual(maximum / 3.2, 1.0, places=12)
+        self.assertAlmostEqual(relative, 2.0, places=12)
+
+        init = torch.tensor([[[1e308, 1e308]], [[3.0, 4.0]]], dtype=torch.float64)
+        trajectory = init.unsqueeze(0).clone()
+        trajectory[0, 0, 0, 0] = 0.0
+        trajectory[0, 1] = 1e308  # unrelated channel must not affect volume
+        relative, maximum = TrajectoryEvaluator.compute_conservation_metrics(
+            trajectory, init, (1e-200, 1e-150))
+        self.assertAlmostEqual(maximum / 1e-42, 1.0, places=12)
+        self.assertAlmostEqual(relative / 1e-42, 1.0, places=12)
