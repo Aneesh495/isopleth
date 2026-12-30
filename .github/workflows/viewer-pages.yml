@@ -1,0 +1,78 @@
+name: Isopleth finite-volume viewer Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned scientific CPU dependencies
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.14.1'
+          python -m pip install 'numpy==2.5.3' 'scipy==1.18.1' 'h5py==3.16.0'
+      - name: Actual original synthetic reference trajectories
+        run: PYTHONPATH=src python pages-viewer/build.py
+      - name: Browser acceptance
+        run: |
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8092 --bind 127.0.0.1 --directory build-demo &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8092/ -o /dev/null && break; sleep 1; done
+          node pages-viewer/check.mjs http://127.0.0.1:8092/ build-demo/native.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build-demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-viewer-trajectory
+          path: build-demo/native.json
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: native-browser
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+  production-browser:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-viewer-trajectory
+          path: build-demo
+      - name: Verify public exact native trajectories and real playback
+        run: |
+          for i in {1..30}; do curl -fsS https://aneesh495.github.io/isopleth/native.json -o /tmp/isopleth-live.json && cmp -s build-demo/native.json /tmp/isopleth-live.json && break; sleep 5; done
+          cmp build-demo/native.json /tmp/isopleth-live.json
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+          node pages-viewer/check.mjs https://aneesh495.github.io/isopleth/ build-demo/native.json
