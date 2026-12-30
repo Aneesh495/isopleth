@@ -232,6 +232,15 @@ class BootstrapMetricEstimator:
         if n == 0:
             return 0.0, 0.0, 0.0
 
+        # A finite arithmetic mean lies within the sample range, but NumPy's
+        # intermediate sum (and percentile interpolation) can overflow. Keep
+        # ordinary draws bit-identical; scale only the extreme finite 1D case.
+        scale = 1.0
+        if arr.ndim == 1 and np.isfinite(arr).all():
+            magnitude = float(np.max(np.abs(arr)))
+            if magnitude > np.finfo(np.float64).max / max(n, 2):
+                scale = magnitude
+                arr = arr / scale
         sample_mean = float(np.mean(arr))
         if arr.ndim != 1:
             boot_indices = self.rng.integers(0, n, size=(self.num_resamples, n))
@@ -246,7 +255,7 @@ class BootstrapMetricEstimator:
         ci_lower = float(np.percentile(boot_means, 100.0 * (alpha / 2.0)))
         ci_upper = float(np.percentile(boot_means, 100.0 * (1.0 - alpha / 2.0)))
 
-        return sample_mean, ci_lower, ci_upper
+        return sample_mean * scale, ci_lower * scale, ci_upper * scale
 
 
 class PermutationSignificanceTester:

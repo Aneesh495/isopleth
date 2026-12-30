@@ -73,3 +73,20 @@ class BoundedResamplingTests(unittest.TestCase):
             print(f"RESAMPLE {name}: matrix elements {draws * arr.size} -> {module._RESAMPLE_MAX_ELEMENTS}, "
                   f"peak traced bytes {min(peaks[0])} -> {min(peaks[1])}, "
                   f"paired median {np.median(times[0]):.3f} -> {np.median(times[1]):.3f} ms")
+
+    def test_bootstrap_large_finite_values_preserve_mean_and_quantiles(self) -> None:
+        limit = np.finfo(np.float64).max
+        for sign in (-1.0, 1.0):
+            value = sign * limit * 0.75
+            result = BootstrapMetricEstimator(37, 91).estimate_mean_ci([value, value])
+            self.assertEqual(result, (value, value, value))
+        # Identical random draws in a safe range independently give the expected
+        # result, including interpolated percentile endpoints of mixed signs.
+        safe = np.array([-0.75, -0.5, 0.5, 0.75])
+        baseline = BootstrapMetricEstimator(97, 113)
+        actual = BootstrapMetricEstimator(97, 113)
+        expected = np.asarray(baseline.estimate_mean_ci(safe))
+        observed = np.asarray(actual.estimate_mean_ci(safe * limit))
+        self.assertTrue(np.isfinite(observed).all())
+        np.testing.assert_allclose(observed / limit, expected, rtol=2e-15, atol=2e-15)
+        self.assertEqual(actual.rng.bit_generator.state, baseline.rng.bit_generator.state)
