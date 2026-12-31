@@ -75,3 +75,50 @@ class SharedFriedmanRanks(unittest.TestCase):
             np.testing.assert_allclose(results[True][1:], [ref,stats.chi2.sf(ref,11)],rtol=1e-14,atol=1e-14)
             np.testing.assert_allclose(results[True][1:], results[False][1:], rtol=1e-10, atol=1e-10)
         print(f"Friedman rank+omnibus 4096x12 separate={median(timings[False]):.3f}ms shared={median(timings[True]):.3f}ms (excludes unchanged Wilcoxon tests)")
+
+    def test_wilcoxon_preserves_rank_order_of_overflowing_finite_differences(self):
+        from itertools import product
+        from isopleth.evaluation.statistical_testing import MultiModelStatisticalRanker
+
+        left = np.array([1.75e308, 1.70e308, 1.65e308, 1.60e308, 1.55e308,
+                         -1.50e308, -1.45e308, -1.40e308])
+        right = -left
+        exact = [Fraction.from_float(float(a)) - Fraction.from_float(float(b))
+                 for a, b in zip(left, right)]
+        ranks = [1 + sum(abs(other) < abs(value) for other in exact) for value in exact]
+        observed = sum(rank for rank, value in zip(ranks, exact) if value > 0)
+        total = sum(ranks)
+        extreme = min(observed, total - observed)
+        # Enumerate all fair sign assignments directly, not SciPy's ranker.
+        tails = sum(min(score, total - score) <= extreme
+                    for signs in product((0, 1), repeat=len(ranks))
+                    for score in [sum(rank * sign for rank, sign in zip(ranks, signs))])
+        expected = tails / (2 ** len(ranks))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            report = MultiModelStatisticalRanker.rank_models(
+                np.column_stack((left, right)), ["a", "b"])
+        self.assertEqual(report.pairwise_p_values[("a", "b")], expected)
+
+        # Mixed extreme and subnormal magnitudes, ties and zeros. An
+        # independently constructed signed ordinal vector preserves the ranks.
+        tiny = np.nextafter(0.0, 1.0)
+        left = np.array([1.7e308, -1.7e308, 1.6e308, tiny, -2*tiny, 0.0, 1.0])
+        right = np.array([-1.7e308, 1.7e308, -1.5e308, 0.0, 0.0, 0.0, 0.0])
+        exact = [Fraction.from_float(float(a)) - Fraction.from_float(float(b))
+                 for a, b in zip(left, right)]
+        magnitudes = sorted({abs(value) for value in exact if value})
+        ordinal = np.array([(1 if value > 0 else -1) * (magnitudes.index(abs(value)) + 1)
+                            if value else 0 for value in exact], dtype=float)
+        report = MultiModelStatisticalRanker.rank_models(
+            np.column_stack((left, right)), ["a", "b"])
+        self.assertEqual(report.pairwise_p_values[("a", "b")],
+                         float(stats.wilcoxon(ordinal, alternative="two-sided").pvalue))
+
+        rng = np.random.default_rng(544)
+        for _ in range(16):
+            a, b = rng.normal(size=(2, 24))
+            report = MultiModelStatisticalRanker.rank_models(
+                np.column_stack((a, b)), ["a", "b"])
+            self.assertEqual(report.pairwise_p_values[("a", "b")],
+                             float(stats.wilcoxon(a, b, alternative="two-sided").pvalue))

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -53,6 +54,27 @@ def _ranked_friedman(arr: np.ndarray) -> tuple[np.ndarray, float, float]:
     return ranks, statistic, float(stats.chi2.sf(statistic, k - 1))
 
 
+def _signed_rank_differences(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """Keep Wilcoxon's signs, zeros and absolute tie ordering under overflow."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        difference = left - right
+    if np.all(np.isfinite(difference)):
+        return difference
+
+    # Float64 subtraction may collapse distinct finite differences to inf.
+    # Exact binary-rational differences recover their relative magnitudes.
+    # Signed ordinals preserve every fact the rank test uses without
+    # converting unrepresentable physical differences back to float.
+    exact = [Fraction.from_float(float(a)) - Fraction.from_float(float(b))
+             for a, b in zip(left, right)]
+    magnitude = {value: index + 1 for index, value in enumerate(
+        sorted({abs(value) for value in exact if value}))}
+    return np.asarray([
+        0 if not value else magnitude[abs(value)] * (1 if value > 0 else -1)
+        for value in exact
+    ], dtype=np.float64)
+
+
 class MultiModelStatisticalRanker:
     """Computes Friedman test and pairwise post-hoc tests across model test seeds."""
 
@@ -92,11 +114,11 @@ class MultiModelStatisticalRanker:
         pairwise_raw_p: List[Tuple[Tuple[str, str], float]] = []
         for i in range(k_models):
             for j in range(i + 1, k_models):
-                diff = arr[:, i] - arr[:, j]
+                diff = _signed_rank_differences(arr[:, i], arr[:, j])
                 if np.all(diff == 0.0):
                     p_val = 1.0
                 else:
-                    w_res = stats.wilcoxon(arr[:, i], arr[:, j], alternative="two-sided")
+                    w_res = stats.wilcoxon(diff, alternative="two-sided")
                     p_val = float(w_res.pvalue)
                 pairwise_raw_p.append(((model_names[i], model_names[j]), p_val))
 
