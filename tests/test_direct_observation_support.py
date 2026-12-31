@@ -44,3 +44,42 @@ class DirectObservationSupportTests(unittest.TestCase):
         from isopleth.numerics.burgers import Burgers1DSolver
         self.assertIs(TrajectoryGenerator, Direct)
         self.assertTrue(callable(Burgers1DSolver))
+
+    def test_seeded_noise_is_replayable_and_does_not_consume_global_rng(self):
+        times = torch.arange(4, dtype=torch.float64)
+        trajectory = torch.arange(24, dtype=torch.float64).reshape(4, 6)
+        op = SparseObservationOperator(spatial_fraction=.5, temporal_stride=2, noise_std=.15, seed=91)
+        global_state = torch.random.get_rng_state().clone()
+        first = op.observe_1d(trajectory, times)
+        self.assertTrue(torch.equal(global_state, torch.random.get_rng_state()))
+        # Changing only unobserved values cannot change noisy measurements.
+        changed = trajectory.clone()
+        changed[~first.mask] += 10000.
+        second = op.observe_1d(changed, times)
+        self.assertTrue(torch.equal(first.sensor_indices, second.sensor_indices))
+        self.assertTrue(torch.equal(first.observed_values, second.observed_values))
+        generator = torch.Generator(device="cpu").manual_seed(91)
+        selected = trajectory[::2][:, first.sensor_indices]
+        noise = torch.randn(selected.shape, generator=generator, dtype=selected.dtype) * .15
+        self.assertTrue(torch.equal(first.observed_values, selected + noise))
+
+    def test_noncontiguous_multichannel_observation_matches_scalar_index_oracle(self):
+        trajectory = torch.arange(60, dtype=torch.float64).reshape(5, 2, 2, 3).transpose(-1, -2)
+        self.assertFalse(trajectory.is_contiguous())
+        times = torch.arange(5, dtype=torch.float64)
+        op = SparseObservationOperator(spatial_fraction=.5, temporal_stride=2, noise_std=0, seed=7)
+        rec = op.observe_2d(trajectory, times)
+        expected = torch.stack([torch.stack([torch.stack([
+            trajectory[t, c, int(index) // trajectory.shape[-1], int(index) % trajectory.shape[-1]]
+            for index in rec.sensor_indices]) for c in range(2)]) for t in (0, 2, 4)])
+        self.assertTrue(torch.equal(rec.observed_values, expected))
+        self.assertEqual(int(rec.mask.sum()), 3 * 2 * len(rec.sensor_indices))
+        self.assertTrue(torch.equal(rec.times_observed, times[::2]))
+
+    def test_small_grids_cap_minimum_sensor_count_at_available_cells(self):
+        op = SparseObservationOperator(spatial_fraction=.1, temporal_stride=1, noise_std=0)
+        rec = op.observe_1d(torch.ones(2, 1), torch.arange(2))
+        self.assertEqual(tuple(rec.observed_values.shape), (2, 1))
+        rec2 = op.observe_2d(torch.ones(2, 3, 1, 2), torch.arange(2))
+        self.assertEqual(tuple(rec2.observed_values.shape), (2, 3, 2))
+        self.assertTrue(bool(rec2.mask.all()))

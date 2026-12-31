@@ -60,10 +60,37 @@ class SparseObservationOperator:
         noise_std: float = 0.05,
         seed: int = 42,
     ) -> None:
+        if not math.isfinite(spatial_fraction) or not 0 < spatial_fraction <= 1:
+            raise ValueError("spatial fraction must be finite and in (0, 1]")
+        if isinstance(temporal_stride, bool) or not isinstance(temporal_stride, (int, np.integer)) or temporal_stride <= 0:
+            raise ValueError("temporal stride must be a positive integer")
+        if not math.isfinite(noise_std) or noise_std < 0:
+            raise ValueError("noise standard deviation must be finite and nonnegative")
+        if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= int(seed) < 2**64:
+            raise ValueError("seed must fit an unsigned 64-bit integer")
         self.spatial_fraction = spatial_fraction
         self.temporal_stride = temporal_stride
         self.noise_std = noise_std
-        self.seed = seed
+        self.seed = int(seed)
+
+    @staticmethod
+    def _validate(trajectory: torch.Tensor, times: torch.Tensor, ndim: int) -> None:
+        if trajectory.ndim != ndim or any(size == 0 for size in trajectory.shape):
+            raise ValueError("trajectory must have the documented nonempty shape")
+        if not trajectory.is_floating_point():
+            raise ValueError("trajectory must contain real floating point fields")
+        if times.ndim != 1 or times.numel() != trajectory.shape[0]:
+            raise ValueError("timestamps must match the trajectory length")
+
+    def _with_noise(self, values: torch.Tensor) -> torch.Tensor:
+        if self.noise_std == 0:
+            return values
+        # A private seeded stream makes replay independent of training RNG
+        # consumption. Device/dtype algorithms are not cross-platform promises.
+        generator = torch.Generator(device=values.device).manual_seed(self.seed)
+        noise = torch.randn(values.shape, dtype=values.dtype, device=values.device,
+                            generator=generator)
+        return values + noise * self.noise_std
 
     def observe_1d(
         self,
@@ -71,11 +98,12 @@ class SparseObservationOperator:
         times: torch.Tensor,
     ) -> ObservationRecord:
         """Observe 1D trajectory [T+1, nx]."""
+        self._validate(trajectory, times, 2)
         T_total, nx = trajectory.shape[-2], trajectory.shape[-1]
         rng = np.random.default_rng(self.seed)
 
         # Select sparse sensor locations
-        n_sensors = max(2, int(round(nx * self.spatial_fraction)))
+        n_sensors = min(nx, max(2, int(round(nx * self.spatial_fraction))))
         sensor_idx = np.sort(rng.choice(nx, size=n_sensors, replace=False))
         sensor_tensor = torch.tensor(sensor_idx, dtype=torch.long, device=trajectory.device)
 
@@ -85,19 +113,17 @@ class SparseObservationOperator:
 
         # Spatial-temporal mask
         mask = torch.zeros_like(trajectory, dtype=torch.bool)
-        for t_idx in time_indices:
-            mask[t_idx, sensor_tensor] = True
+        mask[time_tensor[:, None], sensor_tensor[None, :]] = True
 
         # Extract values and add Gaussian noise
-        raw_obs = trajectory[time_tensor][:, sensor_tensor]
-        noise = torch.randn_like(raw_obs) * self.noise_std
-        observed_noisy = raw_obs + noise
+        raw_obs = trajectory[time_tensor[:, None], sensor_tensor[None, :]]
+        observed_noisy = self._with_noise(raw_obs)
 
         return ObservationRecord(
             observed_values=observed_noisy,
             mask=mask,
             sensor_indices=sensor_tensor,
-            times_observed=times[time_tensor],
+            times_observed=times[time_tensor.to(times.device)],
             noise_sigma=self.noise_std,
             temporal_subsample_stride=self.temporal_stride,
             spatial_coverage_fraction=self.spatial_fraction,
@@ -109,36 +135,35 @@ class SparseObservationOperator:
         times: torch.Tensor,
     ) -> ObservationRecord:
         """Observe 2D trajectory [T+1, C, ny, nx]."""
+        self._validate(trajectory, times, 4)
         T_total = trajectory.shape[0]
         C, ny, nx = trajectory.shape[1], trajectory.shape[2], trajectory.shape[3]
         total_cells = ny * nx
         rng = np.random.default_rng(self.seed)
 
-        n_sensors = max(4, int(round(total_cells * self.spatial_fraction)))
+        n_sensors = min(total_cells, max(4, int(round(total_cells * self.spatial_fraction))))
         linear_sensor_idx = np.sort(rng.choice(total_cells, size=n_sensors, replace=False))
         sensor_tensor = torch.tensor(linear_sensor_idx, dtype=torch.long, device=trajectory.device)
 
         time_indices = np.arange(0, T_total, self.temporal_stride)
         time_tensor = torch.tensor(time_indices, dtype=torch.long, device=trajectory.device)
 
+        rows = sensor_tensor // nx
+        cols = sensor_tensor % nx
         mask = torch.zeros_like(trajectory, dtype=torch.bool)
-        for t_idx in time_indices:
-            for s_idx in linear_sensor_idx:
-                r = s_idx // nx
-                c = s_idx % nx
-                mask[t_idx, :, r, c] = True
+        mask[time_tensor[:, None], :, rows[None, :], cols[None, :]] = True
 
         # Extract observations
-        flat_spatial = trajectory.view(T_total, C, total_cells)
-        raw_obs = flat_spatial[time_tensor][:, :, sensor_tensor]  # [T_obs, C, n_sensors]
-        noise = torch.randn_like(raw_obs) * self.noise_std
-        observed_noisy = raw_obs + noise
+        # Advanced indexing yields [T_obs, n_sensors, C]. Transpose into
+        # the public layout without flattening/copying a strided full field.
+        raw_obs = trajectory[time_tensor[:, None], :, rows[None, :], cols[None, :]].transpose(1, 2).contiguous()
+        observed_noisy = self._with_noise(raw_obs)
 
         return ObservationRecord(
             observed_values=observed_noisy,
             mask=mask,
             sensor_indices=sensor_tensor,
-            times_observed=times[time_tensor],
+            times_observed=times[time_tensor.to(times.device)],
             noise_sigma=self.noise_std,
             temporal_subsample_stride=self.temporal_stride,
             spatial_coverage_fraction=self.spatial_fraction,
